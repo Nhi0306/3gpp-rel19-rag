@@ -129,6 +129,48 @@
     font-size: 11.5px; color: #b7c1d1; line-height: 1.55; word-break: break-word;
   }
   .act-detail > div + div { margin-top: 2px; }
+  .act-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .act-tool {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    border-radius: 6px; padding: 2px 7px; font-size: 10.5px; cursor: pointer;
+  }
+  .act-tool:hover { border-color: var(--accent); color: var(--txt); }
+  .act-sec { margin-top: 7px; }
+  .act-sec:first-child { margin-top: 0; }
+  .act-sec-title {
+    font-size: 10px; text-transform: uppercase; letter-spacing: .5px;
+    color: var(--muted); margin-bottom: 3px;
+  }
+  .act-kv { display: flex; gap: 6px; }
+  .act-kv + .act-kv { margin-top: 2px; }
+  .act-k { flex: 0 0 auto; color: var(--muted); }
+  .act-v { min-width: 0; color: #cfd8e6; word-break: break-word; }
+  .act-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .act-chip {
+    background: #1c2b45; color: #9dc0ff; border-radius: 5px; padding: 1px 6px;
+    font-size: 10.5px; font-family: ui-monospace, Consolas, monospace;
+  }
+  .act-refs { margin-top: 3px; }
+  .act-ref { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--line); }
+  .act-refs .act-ref:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .act-ref-head { display: flex; align-items: baseline; gap: 6px; }
+  .act-ref-src { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: #9dc0ff; }
+  .act-ref-score {
+    margin-left: auto; font-size: 10.5px; color: var(--accent2);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .act-ref-title { font-size: 11px; color: #cfd8e6; margin-top: 1px; }
+  .act-ref-snip { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .act-json-btn {
+    margin-top: 8px; background: transparent; border: 1px solid var(--line);
+    color: var(--muted); border-radius: 6px; padding: 2px 7px; font-size: 10.5px; cursor: pointer;
+  }
+  .act-json-btn:hover { border-color: var(--accent); color: var(--txt); }
+  .act-json {
+    margin: 6px 0 0; padding: 7px; background: #0f131a; border: 1px solid var(--line);
+    border-radius: 6px; font-size: 10px; line-height: 1.45; max-height: 260px;
+    overflow: auto; white-space: pre-wrap; word-break: break-word; color: #aeb9c9;
+  }
   .act-foot {
     margin: 2px 4px 8px 26px; padding: 6px 8px; border-top: 1px dashed var(--line);
     font-size: 10.5px; color: var(--muted); line-height: 1.6;
@@ -265,7 +307,11 @@
 
   <aside class="activity" id="activity">
     <div class="act-head">
-      <div class="act-title">Hoạt động</div>
+      <div class="act-head-row">
+        <div class="act-title">Hoạt động</div>
+        <button class="act-tool" id="act-expand" type="button"
+                title="Mở rộng/Thu gọn chi tiết">Mở rộng</button>
+      </div>
       <div class="act-status" id="act-status">Chưa có hoạt động</div>
     </div>
     <div class="act-list" id="act-list">
@@ -295,6 +341,36 @@ const AGENT_LABEL = {
   persist: "Lưu phiên",
 };
 let act = { rows: {}, round: -1, started: 0, body: null };
+let actAllOpen = false;
+let actTick = null;
+
+function actExpandSet(open) {
+  actAllOpen = open;
+  actList.querySelectorAll(".act-step.has-detail").forEach((row) => {
+    row.classList.toggle("open", open);
+    const d = row.querySelector(".act-detail");
+    if (d) d.hidden = !open;
+  });
+  $("#act-expand").textContent = open ? "Thu gọn" : "Mở rộng";
+}
+$("#act-expand").addEventListener("click", () => actExpandSet(!actAllOpen));
+
+function actTimerStart() {
+  if (actTick) return;
+  actTick = setInterval(() => {
+    const rows = actList.querySelectorAll(".act-step.pending");
+    if (!rows.length) { clearInterval(actTick); actTick = null; return; }
+    const now = Date.now();
+    rows.forEach((row) => {
+      if (!row._t0) return;
+      const el = row.querySelector(".act-ms");
+      if (el) el.textContent = ((now - row._t0) / 1000).toFixed(1) + "s";
+    });
+  }, 500);
+}
+function actTimerStop() {
+  if (actTick) { clearInterval(actTick); actTick = null; }
+}
 
 const PRICE = {
   "openai/gpt-4o-mini": [0.15, 0.60],
@@ -366,6 +442,8 @@ function actStatusSet(text, cls) {
 }
 
 function actReset() {
+  actTimerStop();
+  actExpandSet(false);
   act = { rows: {}, round: -1, started: 0, body: null };
   actList.innerHTML =
     '<div class="act-empty">Gửi câu hỏi để xem các bước chatbot đang thực hiện.</div>';
@@ -373,6 +451,8 @@ function actReset() {
 }
 
 function actStart() {
+  actTimerStop();
+  actExpandSet(false);
   act = { rows: {}, round: -1, started: Date.now(), body: null };
   actList.innerHTML = "";
   actStatusSet("● Đang xử lý…", "busy");
@@ -385,23 +465,27 @@ function actMeta(ev) {
       return m.turns ? `dùng ${m.turns} lượt hội thoại trước` : "không có lịch sử";
     case "supervisor": {
       const parts = [];
+      if (m.intent) parts.push(m.intent);
       if ((m.specs || []).length) parts.push("spec " + m.specs.join(", "));
       if ((m.sub_queries || []).length) parts.push(`${m.sub_queries.length} truy vấn`);
       return parts.join(" · ");
     }
     case "retrieve": {
-      const q = (m.sub_query || "").slice(0, 80);
-      return `${q ? q + " · " : ""}${m.hits ?? 0} đoạn`;
+      const q = (m.sub_query || "").slice(0, 70);
+      const top = (m.top || [])[0];
+      return `${q ? q + " · " : ""}${m.hits ?? 0} đoạn` +
+             (top ? ` · top ${Number(top.score).toFixed(2)}` : "");
     }
     case "merge":
-      return `${m.evidence ?? 0} đoạn sau khi gộp`;
+      return `${m.candidates ?? "?"} → ${m.evidence ?? 0} đoạn sau khi gộp`;
     case "grader":
       return `giữ ${m.kept ?? 0}/${m.total ?? "?"} đoạn · ` +
              `${m.sufficient ? "đủ thông tin" : "cần tìm lại"}`;
     case "synthesizer":
       return `${(m.chars ?? 0).toLocaleString("vi-VN")} ký tự · ${m.citations ?? 0} nguồn`;
     case "verifier":
-      return m.ok ? "trích dẫn hợp lệ" : `${(m.issues || []).length} vấn đề`;
+      if (m.ok) return "trích dẫn hợp lệ";
+      return `${(m.issues || []).length} vấn đề${m.retry ? " · viết lại" : ""}`;
     case "persist":
       return "đã lưu vào SQLite";
     default:
@@ -409,52 +493,170 @@ function actMeta(ev) {
   }
 }
 
-function actDetails(ev) {
-  const m = ev.meta || {};
-  if (m.error) return ["Lỗi: " + m.error];
-  const out = [];
-  switch (ev.node) {
-    case "history":
-      out.push(`Lịch sử: ${m.turns ?? 0} lượt hội thoại`);
-      break;
-    case "supervisor":
-      if ((m.specs || []).length) out.push("Spec: " + m.specs.join(", "));
-      (m.sub_queries || []).forEach((q, i) => out.push(`Truy vấn ${i + 1}: ${q}`));
-      break;
-    case "retrieve":
-      if (m.sub_query) out.push("Truy vấn: " + m.sub_query);
-      out.push(`Số đoạn tìm được: ${m.hits ?? 0}`);
-      break;
-    case "merge":
-      out.push(`Sau khi gộp/khử trùng: ${m.evidence ?? 0} đoạn`);
-      break;
-    case "grader":
-      out.push(`Giữ lại: ${m.kept ?? 0}/${m.total ?? "?"} đoạn`);
-      out.push("Kết luận: " + (m.sufficient ? "đủ thông tin để trả lời" : "cần tìm lại"));
-      break;
-    case "synthesizer":
-      out.push(`Độ dài: ${m.chars ?? 0} ký tự`);
-      out.push(`Trích dẫn: ${m.citations ?? 0} nguồn`);
-      break;
-    case "verifier":
-      out.push(m.ok ? "Trích dẫn hợp lệ" : "Vấn đề: " + (m.issues || []).join("; "));
-      break;
-    case "persist":
-      out.push(`Turn ID: ${m.turn_id ?? "?"}`);
-      break;
-  }
-  return out;
+function mkEl(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
 }
 
-function setDetails(el, lines) {
+function addKV(parent, key, value) {
+  if (value === undefined || value === null || value === "") return;
+  const row = mkEl("div", "act-kv");
+  row.append(mkEl("span", "act-k", key), mkEl("span", "act-v", String(value)));
+  parent.append(row);
+}
+
+function addSection(parent, title) {
+  const sec = mkEl("div", "act-sec");
+  if (title) sec.append(mkEl("div", "act-sec-title", title));
+  parent.append(sec);
+  return sec;
+}
+
+function addChips(parent, label, items) {
+  const vals = (items || []).filter(Boolean);
+  if (!vals.length) return;
+  const sec = addSection(parent);
+  const row = mkEl("div", "act-kv");
+  row.append(mkEl("span", "act-k", label));
+  const chips = mkEl("div", "act-chips");
+  vals.forEach((v) => chips.append(mkEl("span", "act-chip", String(v))));
+  sec.append(row, chips);
+}
+
+function addRefs(parent, refs, withRank) {
+  const vals = refs || [];
+  if (!vals.length) return;
+  const box = mkEl("div", "act-refs");
+  for (const r of vals) {
+    const card = mkEl("div", "act-ref");
+    const head = mkEl("div", "act-ref-head");
+    const src = `TS ${r.spec || "?"}${r.section ? " §" + r.section : ""}`;
+    head.append(mkEl("span", "act-ref-src",
+      (withRank && r.rank ? `[${r.rank}] ` : "") + src));
+    const score = Number(r.score);
+    if (Number.isFinite(score)) {
+      const label = score.toFixed(2) + (r.source ? " · " + r.source : "");
+      head.append(mkEl("span", "act-ref-score", label));
+    }
+    card.append(head);
+    if (r.title) card.append(mkEl("div", "act-ref-title", r.title));
+    if (r.snippet) card.append(mkEl("div", "act-ref-snip", r.snippet));
+    box.append(card);
+  }
+  parent.append(box);
+}
+
+function addUsage(parent, m) {
+  const u = m.usage;
+  if (!u) return;
+  const sec = addSection(parent);
+  if (u.model) addKV(sec, "Model", String(u.model).replace("openai/", ""));
+  if (u.input_tokens != null || u.output_tokens != null) {
+    addKV(sec, "Token", `${u.input_tokens || 0}→${u.output_tokens || 0}`);
+  }
+}
+
+function renderDetails(el, ev) {
+  const m = ev.meta || {};
   const d = el.querySelector(".act-detail");
   d.innerHTML = "";
-  for (const line of lines) {
-    const div = document.createElement("div");
-    div.textContent = line;
-    d.appendChild(div);
+  const body = mkEl("div");
+  d.append(body);
+
+  if (m.error) {
+    body.append(mkEl("div", "act-v", "Lỗi: " + m.error));
+  } else if (ev.node === "history") {
+    const sec = addSection(body);
+    addKV(sec, "Lượt hội thoại", m.turns ?? 0);
+  } else if (ev.node === "supervisor") {
+    const sec = addSection(body);
+    addKV(sec, "Intent", m.intent);
+    addKV(sec, "Ngôn ngữ", m.language);
+    addKV(sec, "Section", m.section);
+    if (m.iterations) addKV(sec, "Vòng", m.iterations);
+    addChips(body, "Spec", m.specs);
+    if ((m.sub_queries || []).length) {
+      const qs = addSection(body, "Truy vấn");
+      m.sub_queries.forEach((q, i) => addKV(qs, `${i + 1}.`, q));
+    }
+    addUsage(body, m);
+  } else if (ev.node === "retrieve") {
+    const sec = addSection(body);
+    addKV(sec, "Truy vấn", m.sub_query);
+    const filters = [];
+    if ((m.specs || []).length) filters.push("spec " + m.specs.join(", "));
+    if (m.section) filters.push("§" + m.section);
+    if (filters.length) addKV(sec, "Lọc", filters.join(" · "));
+    addKV(sec, "Số đoạn", m.hits ?? 0);
+    addKV(sec, "Vòng", m.round);
+    if ((m.top || []).length) {
+      const top = addSection(body, "Top đoạn");
+      addRefs(top, m.top, false);
+    }
+  } else if (ev.node === "merge") {
+    const sec = addSection(body);
+    addKV(sec, "Trước gộp", m.candidates ?? "?");
+    addKV(sec, "Sau gộp", m.evidence ?? 0);
+    if ((m.top || []).length) {
+      const top = addSection(body, "Đoạn sau gộp");
+      addRefs(top, m.top, false);
+    }
+  } else if (ev.node === "grader") {
+    const sec = addSection(body);
+    addKV(sec, "Giữ lại", `${m.kept ?? 0}/${m.total ?? "?"}`);
+    addKV(sec, "Kết luận", m.sufficient ? "Đủ thông tin" : "Cần tìm lại");
+    addKV(sec, "Thiếu", m.missing);
+    if ((m.kept_refs || []).length) {
+      const kept = addSection(body, "Đoạn được giữ");
+      addRefs(kept, m.kept_refs, false);
+    }
+    addUsage(body, m);
+  } else if (ev.node === "synthesizer") {
+    const sec = addSection(body);
+    addKV(sec, "Độ dài", `${(m.chars ?? 0).toLocaleString("vi-VN")} ký tự`);
+    addKV(sec, "Trích dẫn", `${m.citations ?? 0} nguồn`);
+    if ((m.citation_refs || []).length) {
+      const refs = addSection(body, "Nguồn đã trích");
+      addRefs(refs, m.citation_refs, true);
+    }
+    addUsage(body, m);
+  } else if (ev.node === "verifier") {
+    const sec = addSection(body);
+    addKV(sec, "Kết quả", m.ok ? "Hợp lệ" : "Có vấn đề");
+    addKV(sec, "Lần kiểm tra", m.attempts ?? 0);
+    addKV(sec, "Hành động", m.retry ? "Viết lại câu trả lời" : "Chấp nhận");
+    if ((m.issues || []).length) {
+      const issues = addSection(body, "Vấn đề");
+      m.issues.forEach((it) => addKV(issues, "•", it));
+    }
+    addChips(body, "Trích dẫn lạ", m.unsupported);
+    addUsage(body, m);
+  } else if (ev.node === "persist") {
+    const sec = addSection(body);
+    addKV(sec, "Turn ID", m.turn_id);
+    if (m.latency_ms != null) addKV(sec, "Thời gian", (m.latency_ms / 1000).toFixed(1) + "s");
+    if (m.tokens_in != null || m.tokens_out != null) {
+      addKV(sec, "Token", `${m.tokens_in || 0}→${m.tokens_out || 0}`);
+    }
   }
-  el.classList.toggle("has-detail", lines.length > 0);
+
+  const btn = mkEl("button", "act-json-btn", "Xem JSON");
+  btn.type = "button";
+  const pre = document.createElement("pre");
+  pre.className = "act-json";
+  pre.hidden = true;
+  pre.textContent = JSON.stringify(m, null, 2);
+  btn.addEventListener("click", () => {
+    pre.hidden = !pre.hidden;
+    btn.textContent = pre.hidden ? "Xem JSON" : "Ẩn JSON";
+  });
+  d.append(btn, pre);
+
+  el.classList.add("has-detail");
+  d.hidden = !actAllOpen;
+  el.classList.toggle("open", actAllOpen);
 }
 
 function actRow(node) {
@@ -476,6 +678,8 @@ function actRow(node) {
     el.classList.toggle("open", !d.hidden);
   });
   (act.body || actList).appendChild(el);
+  el._t0 = Date.now();
+  actTimerStart();
   return el;
 }
 
@@ -493,22 +697,26 @@ function actStep(ev) {
     const meta = failed ? ev.meta.error : actMeta(ev);
     if (meta) el.querySelector(".act-meta").textContent = meta;
     if (ev.ms != null) el.querySelector(".act-ms").textContent = (ev.ms / 1000).toFixed(1) + "s";
-    setDetails(el, actDetails(ev));
+    renderDetails(el, ev);
   }
   actList.scrollTop = actList.scrollHeight;
 }
 
 function actDone(ev) {
+  actTimerStop();
   const secs = act.started ? ((Date.now() - act.started) / 1000).toFixed(0) : "?";
   actStatusSet(`✓ Hoàn tất · ${secs}s · ${(ev.citations || []).length} nguồn`, "ok");
   actFoot(ev.usage || []);
 }
 
 function actError(msg) {
+  actTimerStop();
   actStatusSet("✕ Lỗi: " + (msg || "không rõ"), "err");
 }
 
 function actCalls(calls, turns) {
+  actTimerStop();
+  actExpandSet(false);
   act = { rows: {}, round: -1, started: 0, body: null };
   actList.innerHTML = "";
   if (!calls || !calls.length) {

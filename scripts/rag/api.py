@@ -113,6 +113,48 @@ NODE_LABELS = {
 }
 
 
+def _clip(text: object, limit: int = 160) -> str:
+    """Mot dong, cat ngan de payload SSE nhe."""
+    flat = " ".join(str(text or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def _hit_ref(hit: dict) -> dict:
+    p = hit.get("payload") or {}
+    ref = {
+        "spec": p.get("spec", ""),
+        "section": p.get("section", ""),
+        "title": p.get("title", ""),
+        "score": round(float(hit.get("score") or 0), 3),
+        "source": hit.get("source", ""),
+        "snippet": _clip(p.get("text")),
+    }
+    if p.get("version"):
+        ref["version"] = p["version"]
+    return ref
+
+
+def _cite_ref(cite: dict) -> dict:
+    return {
+        "rank": cite.get("rank"),
+        "spec": cite.get("spec", ""),
+        "section": cite.get("section", ""),
+        "title": cite.get("title", ""),
+        "score": cite.get("score"),
+        "source": cite.get("source", ""),
+        "snippet": _clip(cite.get("snippet")),
+    }
+
+
+def _usage_meta(out: dict) -> dict:
+    usages = out.get("usage") or []
+    if not usages:
+        return {}
+    usage = usages[-1] or {}
+    fields = ("agent", "model", "input_tokens", "output_tokens", "latency_ms")
+    return {"usage": {k: usage[k] for k in fields if usage.get(k) is not None}}
+
+
 class StepHandler(BaseCallbackHandler):
     """Ban su kien 'step' cho UI theo tung node cua LangGraph.
 
@@ -137,7 +179,13 @@ class StepHandler(BaseCallbackHandler):
         total = None
         if isinstance(inputs, dict) and isinstance(inputs.get("evidence"), list):
             total = len(inputs["evidence"])
-        self.runs[rid] = {"node": node, "started": time.time(), "total": total}
+        info = {"node": node, "started": time.time(), "total": total}
+        if isinstance(inputs, dict):
+            info["specs"] = inputs.get("specs") or []
+            info["section"] = inputs.get("section") or ""
+            if node == "merge":
+                info["candidates"] = len(inputs.get("candidates") or [])
+        self.runs[rid] = info
         self._send({"node": node, "phase": "start", "round": self.round, "run_id": rid})
 
     def on_chain_error(self, error, **kwargs):  # noqa: ANN001
@@ -162,29 +210,77 @@ class StepHandler(BaseCallbackHandler):
         if node == "history":
             meta = {"turns": len(out.get("history") or [])}
         elif node == "supervisor":
-            meta = {"specs": out.get("specs") or [], "sub_queries": out.get("sub_queries") or []}
+            meta = {
+                "specs": out.get("specs") or [],
+                "sub_queries": out.get("sub_queries") or [],
+                "intent": out.get("intent", ""),
+                "language": out.get("language", ""),
+                "section": out.get("section", ""),
+                "iterations": int(out.get("iterations") or 0),
+            }
+            meta.update(_usage_meta(out))
             self.round = int(out.get("iterations") or self.round)
         elif node == "retrieve":
             tr = (out.get("trace") or [{}])[-1]
-            meta = {"hits": len(out.get("candidates") or []), "sub_query": tr.get("query") or ""}
+            hits = out.get("candidates") or []
+            meta = {
+                "hits": len(hits),
+                "sub_query": tr.get("query") or "",
+                "round": int(tr.get("round") or 0),
+                "specs": info.get("specs") or [],
+                "section": info.get("section") or "",
+                "top": [_hit_ref(h) for h in hits[:5]],
+            }
             self.round = int(tr.get("round") or self.round)
         elif node == "merge":
-            meta = {"evidence": len(out.get("evidence") or [])}
             tr = (out.get("trace") or [{}])[-1]
+            evidence = out.get("evidence") or []
+            meta = {
+                "candidates": info.get("candidates"),
+                "evidence": len(evidence),
+                "round": int(tr.get("round") or 0),
+                "top": [_hit_ref(h) for h in evidence[:8]],
+            }
             self.round = int(tr.get("round") or self.round)
         elif node == "grader":
             tr = (out.get("trace") or [{}])[-1]
+            sufficient = bool(out.get("sufficient"))
             meta = {
-                "kept": tr.get("kept", 0), "total": info.get("total"),
-                "sufficient": bool(out.get("sufficient")),
+                "kept": tr.get("kept", 0),
+                "total": info.get("total"),
+                "sufficient": sufficient,
+                "missing": "" if sufficient else (out.get("refine_hint") or ""),
+                "kept_refs": [_hit_ref(h) for h in (out.get("evidence") or [])[:8]],
             }
+            meta.update(_usage_meta(out))
         elif node == "synthesizer":
-            meta = {"chars": len(out.get("answer") or ""), "citations": len(out.get("citations") or [])}
+            citations = out.get("citations") or []
+            meta = {
+                "chars": len(out.get("answer") or ""),
+                "citations": len(citations),
+                "citation_refs": [_cite_ref(c) for c in citations[:10]],
+            }
+            meta.update(_usage_meta(out))
         elif node == "verifier":
             verdict = out.get("verdict") or {}
-            meta = {"ok": bool(verdict.get("ok")), "issues": verdict.get("issues") or []}
+            ok = bool(verdict.get("ok"))
+            attempts = int(out.get("verify_attempts") or 0)
+            meta = {
+                "ok": ok,
+                "issues": verdict.get("issues") or [],
+                "unsupported": verdict.get("unsupported") or [],
+                "retry": (not ok and attempts == 1),
+                "attempts": attempts,
+            }
+            meta.update(_usage_meta(out))
         elif node == "persist":
-            meta = {"turn_id": out.get("turn_id")}
+            tr = (out.get("trace") or [{}])[-1]
+            meta = {
+                "turn_id": out.get("turn_id"),
+                "latency_ms": tr.get("latency_ms"),
+                "tokens_in": tr.get("tokens_in"),
+                "tokens_out": tr.get("tokens_out"),
+            }
         self._send({
             "node": node, "phase": "end", "round": self.round, "run_id": rid,
             "ms": int((time.time() - info["started"]) * 1000), "meta": meta,

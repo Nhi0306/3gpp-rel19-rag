@@ -166,8 +166,10 @@ python scripts\rag_serve.py --port 8080
 
 Giao diện web tĩnh nằm ở `scripts/rag/web/index.html`: chọn phiên, stream câu trả lời,
 hiển thị nguồn kèm trích đoạn, cảnh báo khi Verifier không xác nhận. Cột phải **Hoạt động**
-hiện tiến trình từng agent theo thời gian thực (SSE `step`), có thể kéo rộng 240–480px,
-thu gọn bằng nút trên header; mở lại phiên cũ sẽ hiện lịch sử từ bảng `llm_calls`.
+hiện tiến trình từng agent theo thời gian thực (SSE `step`), kèm chi tiết: spec/section,
+sub-query, top đoạn tìm được (score + snippet), đoạn được giữ, model/token và vấn đề trích dẫn;
+có nút **Xem JSON** để xem meta thô. Cột kéo rộng 240–480px, thu gọn bằng nút trên header;
+mở lại phiên cũ sẽ hiện lịch sử từ bảng `llm_calls`.
 
 ---
 
