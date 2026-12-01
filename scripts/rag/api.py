@@ -105,6 +105,7 @@ NODE_LABELS = {
     "history": "Nạp lịch sử hội thoại",
     "supervisor": "Phân tích câu hỏi",
     "retrieve": "Tìm tài liệu (dense + BM25)",
+    "web": "Tìm trang 3GPP",
     "merge": "Gộp kết quả",
     "grader": "Chấm độ liên quan",
     "synthesizer": "Viết câu trả lời",
@@ -121,29 +122,41 @@ def _clip(text: object, limit: int = 160) -> str:
 
 def _hit_ref(hit: dict) -> dict:
     p = hit.get("payload") or {}
+    source_type = hit.get("source_type") or p.get("source_type") or "local"
     ref = {
         "spec": p.get("spec", ""),
         "section": p.get("section", ""),
         "title": p.get("title", ""),
         "score": round(float(hit.get("score") or 0), 3),
         "source": hit.get("source", ""),
+        "source_type": source_type,
         "snippet": _clip(p.get("text")),
     }
     if p.get("version"):
         ref["version"] = p["version"]
+    if p.get("url"):
+        ref["url"] = p["url"]
+    if p.get("retrieved_at"):
+        ref["retrieved_at"] = p["retrieved_at"]
     return ref
 
 
 def _cite_ref(cite: dict) -> dict:
-    return {
+    ref = {
         "rank": cite.get("rank"),
         "spec": cite.get("spec", ""),
         "section": cite.get("section", ""),
         "title": cite.get("title", ""),
         "score": cite.get("score"),
         "source": cite.get("source", ""),
+        "source_type": cite.get("source_type", "local"),
         "snippet": _clip(cite.get("snippet")),
     }
+    if cite.get("url"):
+        ref["url"] = cite["url"]
+    if cite.get("retrieved_at"):
+        ref["retrieved_at"] = cite["retrieved_at"]
+    return ref
 
 
 def _usage_meta(out: dict) -> dict:
@@ -232,12 +245,26 @@ class StepHandler(BaseCallbackHandler):
                 "top": [_hit_ref(h) for h in hits[:5]],
             }
             self.round = int(tr.get("round") or self.round)
+        elif node == "web":
+            tr = (out.get("trace") or [{}])[-1]
+            hits = out.get("candidates") or []
+            meta = {
+                "queries": tr.get("queries") or [],
+                "results": tr.get("results", 0),
+                "fetched": tr.get("fetched", 0),
+                "cached": tr.get("cached", 0),
+                "ms": tr.get("ms", 0),
+                "errors": tr.get("errors") or [],
+                "top": [_hit_ref(h) for h in hits[:3]],
+            }
         elif node == "merge":
             tr = (out.get("trace") or [{}])[-1]
             evidence = out.get("evidence") or []
             meta = {
                 "candidates": info.get("candidates"),
                 "evidence": len(evidence),
+                "local": tr.get("local", 0),
+                "web": tr.get("web", 0),
                 "round": int(tr.get("round") or 0),
                 "top": [_hit_ref(h) for h in evidence[:8]],
             }
@@ -308,6 +335,7 @@ def health() -> dict:
         "sparse_collection": CFG["SPARSE_COLLECTION"],
         "profile": CFG["RAG_PROFILE"],
         "synth_model": CFG["SYNTH_MODEL"],
+        "web_enabled": CFG["RAG_WEB_ENABLED"],
         "db": str(CFG["RAG_DB"]),
         "quota": _quota(),
     }

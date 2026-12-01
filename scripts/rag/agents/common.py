@@ -24,10 +24,15 @@ def format_evidence(hits: list[dict], max_chars: int = 2200) -> str:
         text = " ".join(str(p.get("text", "")).split())
         if len(text) > max_chars:
             text = text[:max_chars].rstrip() + " ..."
-        blocks.append(
-            f"[{i}] {p.get('spec', '')} v{p.get('version', '')} §{p.get('section', '')} "
-            f"— {p.get('title', '')}\n{text}"
-        )
+        source_type = h.get("source_type") or p.get("source_type") or "local"
+        if source_type == "web":
+            head = f"[{i}] 3GPP Web — {p.get('title', '')}\nURL: {p.get('url', '')}"
+        else:
+            head = (
+                f"[{i}] {p.get('spec', '')} v{p.get('version', '')} "
+                f"§{p.get('section', '')} — {p.get('title', '')}"
+            )
+        blocks.append(f"{head}\n{text}")
     return "\n\n".join(blocks)
 
 

@@ -46,7 +46,10 @@ CREATE TABLE IF NOT EXISTS citations (
     title        TEXT,
     score        REAL,
     source       TEXT,
-    snippet      TEXT
+    snippet      TEXT,
+    source_type  TEXT DEFAULT 'local',
+    url          TEXT,
+    retrieved_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS llm_calls (
@@ -82,6 +85,14 @@ def connect() -> sqlite3.Connection:
 def init_db() -> None:
     with connect() as con:
         con.executescript(SCHEMA)
+        # migrate DB cu (them cot web neu chua co)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(citations)").fetchall()}
+        if "source_type" not in cols:
+            con.execute("ALTER TABLE citations ADD COLUMN source_type TEXT DEFAULT 'local'")
+        if "url" not in cols:
+            con.execute("ALTER TABLE citations ADD COLUMN url TEXT")
+        if "retrieved_at" not in cols:
+            con.execute("ALTER TABLE citations ADD COLUMN retrieved_at TEXT")
 
 
 def create_session(title: str = "", meta: dict | None = None) -> str:
@@ -190,13 +201,15 @@ def add_citations(turn_id: int, citations: list[dict]) -> None:
     with connect() as con:
         con.executemany(
             """INSERT INTO citations(turn_id, rank, chunk_id, spec, version, section,
-                                     section_path, title, score, source, snippet)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                     section_path, title, score, source, snippet,
+                                     source_type, url, retrieved_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             [
                 (turn_id, c.get("rank", 0), c.get("chunk_id", ""), c.get("spec", ""),
                  c.get("version", ""), c.get("section", ""), c.get("section_path", ""),
                  c.get("title", ""), float(c.get("score", 0)), c.get("source", ""),
-                 c.get("snippet", ""))
+                 c.get("snippet", ""), c.get("source_type", "local"),
+                 c.get("url", ""), c.get("retrieved_at", ""))
                 for c in citations
             ],
         )

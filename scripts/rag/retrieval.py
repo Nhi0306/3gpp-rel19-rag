@@ -201,6 +201,7 @@ def snippet(hit: dict, max_chars: int = 320) -> str:
 
 def citation_of(hit: dict, rank: int) -> dict:
     p = hit.get("payload") or {}
+    source_type = hit.get("source_type") or p.get("source_type") or "local"
     return {
         "rank": rank,
         "chunk_id": p.get("id", hit["id"]),
@@ -212,6 +213,9 @@ def citation_of(hit: dict, rank: int) -> dict:
         "score": round(float(hit.get("score", 0)), 4),
         "source": hit.get("source", ""),
         "snippet": snippet(hit, 500),
+        "source_type": source_type,
+        "url": p.get("url", ""),
+        "retrieved_at": p.get("retrieved_at", ""),
     }
 
 

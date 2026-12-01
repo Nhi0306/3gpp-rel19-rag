@@ -22,6 +22,10 @@ Quy tắc:
   Với câu hỏi rộng (định nghĩa, tổng quan), các đoạn overview/definition là đủ — đừng đòi hỏi mọi chi tiết nhỏ.
   Chỉ đặt false khi thiếu hẳn thông tin cốt lõi (ví dụ: hỏi thủ tục cụ thể mà chỉ có định nghĩa chung).
 - missing: nếu chưa đủ, mô tả ngắn thông tin còn thiếu (bằng tiếng Việt).
+- Nguồn có thể là đoạn spec (Local) hoặc trang 3GPP Web. Cả hai đều hợp lệ.
+  Ưu tiên spec cho quy định kỹ thuật; dùng web cho tổng quan, tin tức, work plan.
+  Với câu hỏi về tin tức, sự kiện, plenary, work plan, trang web 3GPP hoặc thông tin mới,
+  ưu tiên giữ đoạn 3GPP Web nếu nó trả lời trực tiếp — không cần spec nếu web đã đủ.
 """
 
 
@@ -40,7 +44,12 @@ def grader(state: RAGState) -> dict:
     for i, h in enumerate(evidence, 1):
         p = h.get("payload") or {}
         text = " ".join(str(p.get("text", "")).split())[:400]
-        listing.append(f"[{i}] {p.get('spec', '')} §{p.get('section', '')} — {p.get('title', '')}\n{text}")
+        source_type = h.get("source_type") or p.get("source_type") or "local"
+        if source_type == "web":
+            label = f"3GPP Web — {p.get('title', '')} ({p.get('url', '')})"
+        else:
+            label = f"{p.get('spec', '')} §{p.get('section', '')} — {p.get('title', '')}"
+        listing.append(f"[{i}] {label}\n{text}")
     user = f"Câu hỏi: {question}\n\nCác đoạn tài liệu:\n" + "\n\n".join(listing)
 
     try:

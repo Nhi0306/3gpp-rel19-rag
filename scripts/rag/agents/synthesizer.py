@@ -22,6 +22,9 @@ Quy tắc bắt buộc:
    - Nếu ngữ cảnh không đủ, nói rõ "Tài liệu hiện có không nêu ..." thay vì suy đoán.
 5. Không nhắc tới việc bạn là AI, không giải thích quy trình.
 6. Không thêm mục "Nguồn" ở cuối câu trả lời — hệ thống tự hiển thị danh sách nguồn kèm trích đoạn.
+7. NGỮ CẢNH có thể gồm đoạn spec (Local) và trang 3GPP Web. Cả hai đều dùng được.
+   Ưu tiên spec cho quy định kỹ thuật; với thông tin chỉ có trên web (tổng quan, tin tức, work plan),
+   nêu rõ đó là thông tin từ trang 3GPP Web.
 """
 
 

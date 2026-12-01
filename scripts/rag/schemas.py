@@ -46,3 +46,6 @@ class Citation(BaseModel):
     score: float
     source: str
     snippet: str
+    source_type: str = "local"
+    url: str = ""
+    retrieved_at: str = ""

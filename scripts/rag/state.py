@@ -18,6 +18,7 @@ class RAGState(TypedDict, total=False):
     section: str
     sub_query: str
     sub_queries: list[str]
+    web_queries: list[str]
     refine_hint: str
     iterations: int
     candidates: Annotated[list[dict], operator.add]

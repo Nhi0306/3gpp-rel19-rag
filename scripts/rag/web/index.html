@@ -221,6 +221,10 @@
   .sources li { margin: 6px 0; font-size: 13px; color: #c6cfdd; }
   .tag { background: #1c2b45; color: #9dc0ff; border-radius: 5px; padding: 1px 6px;
          font-size: 12px; font-weight: 600; }
+  .tag.web { background: #173229; color: #7ee2b8; }
+  .src-meta { color: var(--muted); font-size: 12px; }
+  .sources a { color: var(--accent); text-decoration: none; }
+  .sources a:hover { text-decoration: underline; }
   .sources details { margin-top: 3px; color: var(--muted); }
   .sources summary { cursor: pointer; font-size: 12px; }
   .sources details p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; }
@@ -334,6 +338,7 @@ const AGENT_LABEL = {
   history: "Nạp lịch sử hội thoại",
   supervisor: "Phân tích câu hỏi",
   retrieve: "Tìm tài liệu (dense + BM25)",
+  web: "Tìm trang 3GPP",
   merge: "Gộp kết quả",
   grader: "Chấm độ liên quan",
   synthesizer: "Viết câu trả lời",
@@ -476,6 +481,11 @@ function actMeta(ev) {
       return `${q ? q + " · " : ""}${m.hits ?? 0} đoạn` +
              (top ? ` · top ${Number(top.score).toFixed(2)}` : "");
     }
+    case "web": {
+      const q = ((m.queries || [])[0] || "").slice(0, 50);
+      return `${q ? q + " · " : ""}${m.results ?? 0} kết quả · ${m.fetched ?? 0} trang` +
+             (m.cached ? ` · cache ${m.cached}` : "");
+    }
     case "merge":
       return `${m.candidates ?? "?"} → ${m.evidence ?? 0} đoạn sau khi gộp`;
     case "grader":
@@ -532,7 +542,10 @@ function addRefs(parent, refs, withRank) {
   for (const r of vals) {
     const card = mkEl("div", "act-ref");
     const head = mkEl("div", "act-ref-head");
-    const src = `TS ${r.spec || "?"}${r.section ? " §" + r.section : ""}`;
+    const isWeb = r.source_type === "web" || r.source === "web";
+    const src = isWeb
+      ? "3GPP Web"
+      : `TS ${r.spec || "?"}${r.section ? " §" + r.section : ""}`;
     head.append(mkEl("span", "act-ref-src",
       (withRank && r.rank ? `[${r.rank}] ` : "") + src));
     const score = Number(r.score);
@@ -542,6 +555,7 @@ function addRefs(parent, refs, withRank) {
     }
     card.append(head);
     if (r.title) card.append(mkEl("div", "act-ref-title", r.title));
+    if (isWeb && r.url) card.append(mkEl("div", "act-ref-snip", r.url));
     if (r.snippet) card.append(mkEl("div", "act-ref-snip", r.snippet));
     box.append(card);
   }
@@ -595,10 +609,24 @@ function renderDetails(el, ev) {
       const top = addSection(body, "Top đoạn");
       addRefs(top, m.top, false);
     }
+  } else if (ev.node === "web") {
+    const sec = addSection(body);
+    if ((m.queries || []).length) addKV(sec, "Truy vấn", m.queries.join(" · "));
+    addKV(sec, "Kết quả", m.results ?? 0);
+    addKV(sec, "Đã tải", m.fetched ?? 0);
+    addKV(sec, "Cache", m.cached ?? 0);
+    addKV(sec, "Thời gian", m.ms != null ? `${m.ms}ms` : "");
+    if ((m.errors || []).length) addChips(body, "Lỗi", m.errors);
+    if ((m.top || []).length) {
+      const top = addSection(body, "Trang 3GPP");
+      addRefs(top, m.top, false);
+    }
   } else if (ev.node === "merge") {
     const sec = addSection(body);
     addKV(sec, "Trước gộp", m.candidates ?? "?");
     addKV(sec, "Sau gộp", m.evidence ?? 0);
+    addKV(sec, "Local", m.local ?? 0);
+    addKV(sec, "Web", m.web ?? 0);
     if ((m.top || []).length) {
       const top = addSection(body, "Đoạn sau gộp");
       addRefs(top, m.top, false);
@@ -755,7 +783,9 @@ function actCalls(calls, turns) {
   actStatusSet(`Lịch sử · ${turns} lượt`);
 }
 
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const esc = (s) => String(s ?? "")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/\"/g, "&quot;");
 
 function inline(s) {
   return s
@@ -825,12 +855,24 @@ function renderSources(el, citations) {
   if (!citations || !citations.length) { box.hidden = true; return; }
   box.hidden = false;
   box.innerHTML = `<div class="head">Nguồn (${citations.length})</div><ol>` +
-    citations.map((c) => `
+    citations.map((c) => {
+      const web = c.source_type === "web" || c.source === "web";
+      const tag = web
+        ? '<span class="tag web">3GPP Web</span>'
+        : `<span class="tag">TS ${esc(c.spec || "?")}</span>`;
+      const meta = web
+        ? (c.retrieved_at ? ` <span class="src-meta">truy cập ${esc(c.retrieved_at)}</span>` : "")
+        : ` v${esc(c.version || "—")} §${esc(c.section || "—")}`;
+      const title = web && c.url
+        ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || c.url)}</a>`
+        : esc(c.title || "");
+      return `
       <li id="src-${c.rank}">
-        <span class="tag">TS ${esc(c.spec)}</span> v${esc(c.version)} §${esc(c.section || "—")}
-        — ${esc(c.title || "")}
+        ${tag}${meta}
+        — ${title}
         <details><summary>trích đoạn</summary><p>${esc(c.snippet || "")}</p></details>
-      </li>`).join("") + "</ol>";
+      </li>`;
+    }).join("") + "</ol>";
 }
 
 function scrollDown() { const c = $("#chat"); c.scrollTop = c.scrollHeight; }
@@ -846,11 +888,11 @@ function clearChat() {
   wrap.innerHTML = `
     <div class="empty">
       <h2>Hỏi về tài liệu 3GPP Rel-19</h2>
-      <div>Câu trả lời chỉ dựa trên tài liệu đã nạp, luôn kèm trích dẫn nguồn.</div>
+      <div>Câu trả lời dựa trên tài liệu đã nạp và trang 3GPP, luôn kèm trích dẫn nguồn.</div>
       <div class="chips">
         <button class="chip">TS 23.501 quy định gì về PDU Session?</button>
         <button class="chip">So sánh 4G và 5G về QoS flow</button>
-        <button class="chip">TS 38.304 quy định gì về cell selection?</button>
+        <button class="chip">3GPP có work item mới nào về AI/ML?</button>
       </div>
     </div>`;
   wrap.querySelectorAll(".chip").forEach((b) =>

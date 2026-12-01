@@ -23,6 +23,7 @@ Quy tắc:
 - ok: true nếu không có lỗi nghiêm trọng (thiếu nguồn cho ý quan trọng hoặc trích dẫn sai).
 - issues: mô tả ngắn các vấn đề (tiếng Việt).
 - unsupported: số hiệu [n] bị trích dẫn nhưng không có trong nguồn hoặc không hỗ trợ nội dung.
+- Nguồn có thể là spec (Local) hoặc trang 3GPP Web; cả hai đều hợp lệ.
 """
 
 
@@ -42,8 +43,11 @@ def verifier(state: RAGState) -> dict:
     bogus = [c for c in claimed if c not in valid]
 
     source_list = "\n".join(
-        f"[{c['rank']}] {c['spec']} v{c['version']} §{c['section']} — {c['title']}\n"
-        f"    {c['snippet'][:220]}"
+        (
+            f"[{c['rank']}] 3GPP Web — {c['title']} ({c.get('url', '')})\n"
+            if c.get("source_type") == "web"
+            else f"[{c['rank']}] {c['spec']} v{c['version']} §{c['section']} — {c['title']}\n"
+        ) + f"    {c['snippet'][:220]}"
         for c in citations
     )
     user = f"CÂU TRẢ LỜI:\n{answer}\n\nNGUỒN:\n{source_list}"

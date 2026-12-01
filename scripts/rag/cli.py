@@ -18,9 +18,12 @@ def _sources(citations: list[dict]) -> str:
         return "(không có nguồn)"
     lines = []
     for c in citations:
-        lines.append(
-            f"[{c['rank']}] TS {c['spec']} v{c['version']} §{c['section']} — {c['title']}"
-        )
+        if c.get("source_type") == "web":
+            lines.append(f"[{c['rank']}] 3GPP Web — {c['title']} ({c.get('url', '')})")
+        else:
+            lines.append(
+                f"[{c['rank']}] TS {c['spec']} v{c['version']} §{c['section']} — {c['title']}"
+            )
     return "\n".join(lines)
 
 

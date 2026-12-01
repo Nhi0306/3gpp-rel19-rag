@@ -23,7 +23,8 @@ Người dùng
                               ▼
                      LangGraph (5 agent)
    Supervisor ─► Retriever (fan-out song song) ─► Grader
-        ▲                                          │
+        │             └─ Web 3GPP (song song) ─┘
+        │                                          │
         └──────── refine (tối đa 2 vòng) ◄─────────┘
                                                    ▼
                               Synthesizer ─► Verifier ─► Persist (SQLite)
@@ -35,6 +36,7 @@ Người dùng
 |---|---|
 | **Qdrant `3gpp_rel19`** | dense vector 1536 chiều (Cosine, float16), payload đầy đủ |
 | **Qdrant `3gpp_rel19_sparse`** | sparse BM25, cùng point ID, payload tối giản |
+| **3GPP Web** | tìm trang HTML trên `www.3gpp.org`, tải tối đa 2 trang, cache 24h/7 ngày |
 | **SQLite** | phiên, lượt hỏi–đáp, trích dẫn, log LLM |
 | **OpenRouter** | LLM sinh câu trả lời và các bước phân tích/kiểm chứng |
 | **LangGraph** | điều phối agent, fan-out theo sub-query |
@@ -93,6 +95,19 @@ hệ thống mở rộng thêm **±1 chunk lân cận** cùng section để gi�
 Tokenizer giữ cụm kỹ thuật (`ng-ran`, `23.501`, `4.2.3`) và tách thêm các phần
 (`ng`, `ran`) để tăng recall; stopword tiếng Anh bị loại.
 
+### 3.1. Web 3GPP (song song, best-effort)
+
+Ngoài Qdrant, mỗi câu hỏi còn chạy một nhánh web **song song** với retrieval local:
+
+1. Gọi Joomla Finder của 3GPP (`/component/finder/search?q=...&Itemid=101`).
+2. Lấy tối đa 3 kết quả, tải tối đa 2 trang HTML (không tải ZIP/DOCX/PDF).
+3. Tách nội dung chính, cắt tối đa 2 đoạn/trang, gắn `source_type=web`, `url`, `retrieved_at`.
+4. Merge theo quota: local top 24 + web tối đa 6, sau đó Grader chọn đoạn liên quan.
+5. Cache search 24h, cache trang 7 ngày; lỗi/timeout thì bỏ qua, câu trả lời vẫn có Qdrant.
+
+Web chủ yếu tìm được trang technology/news/work plan — **không thay thế** nội dung clause
+trong spec. Nội dung spec vẫn phải có trong Qdrant.
+
 ---
 
 ## 4. Luồng tác tử
@@ -101,6 +116,7 @@ Tokenizer giữ cụm kỹ thuật (`ng-ran`, `23.501`, `4.2.3`) và tách thêm
 |---|---|---|---|
 | 1 | **Supervisor** | hiểu câu hỏi, trích `spec`/`section`, viết lại 1–3 sub-query tiếng Anh, dùng lịch sử nếu là câu nối tiếp | `gpt-4o-mini` |
 | 2 | **Retriever** | fan-out `Send` theo từng sub-query, chạy dense ∥ sparse, fuse, mở rộng lân cận | — |
+| 2b | **Web 3GPP** | chạy song song với Retriever, tìm/tải trang 3GPP, thêm candidate `source_type=web` | — |
 | 3 | **Grader** | chấm đoạn nào thực sự liên quan, quyết định đã đủ thông tin chưa | `gpt-4o-mini` |
 | 4 | **Synthesizer** | trả lời tiếng Việt, mỗi ý kèm `[n]`, có mục “Nguồn” | `gpt-5-mini` (reasoning low) |
 | 5 | **Verifier** | kiểm tra trích dẫn có tồn tại và có hỗ trợ nội dung; retry 1 lần | `gpt-4o-mini` |
@@ -124,7 +140,7 @@ SQLite tại `Rel-19/rag/rag.sqlite`:
 |---|---|
 | `sessions` | id, tiêu đề, thời gian tạo/cập nhật |
 | `turns` | câu hỏi, câu trả lời, tóm tắt, intent, filter, latency, token |
-| `citations` | spec, version, section, title, score, snippet cho từng `[n]` |
+| `citations` | spec, version, section, title, score, snippet, `source_type`, `url`, `retrieved_at` |
 | `llm_calls` | agent, model, token in/out, thời gian — phục vụ theo dõi chi phí |
 
 Mỗi lượt mới đọc **5 turn gần nhất** từ DB (mỗi câu trả lời tối đa 700 ký tự) để dựng ngữ cảnh.
@@ -165,7 +181,8 @@ python scripts\rag_serve.py --port 8080
 | `POST /api/chat/stream` | SSE: `session` → `step`… → `token`… → `done` (kèm citations) |
 
 Giao diện web tĩnh nằm ở `scripts/rag/web/index.html`: chọn phiên, stream câu trả lời,
-hiển thị nguồn kèm trích đoạn, cảnh báo khi Verifier không xác nhận. Cột phải **Hoạt động**
+hiển thị nguồn kèm trích đoạn và badge **Local** / **3GPP Web** (web có link + ngày truy cập),
+cảnh báo khi Verifier không xác nhận. Cột phải **Hoạt động**
 hiện tiến trình từng agent theo thời gian thực (SSE `step`), kèm chi tiết: spec/section,
 sub-query, top đoạn tìm được (score + snippet), đoạn được giữ, model/token và vấn đề trích dẫn;
 có nút **Xem JSON** để xem meta thô. Cột kéo rộng 240–480px, thu gọn bằng nút trên header;
@@ -197,6 +214,10 @@ Các biến chính:
 | `RAG_NEIGHBOR_WINDOW` | 1 | mở rộng ±1 chunk |
 | `RAG_MAX_REFINE` | 2 | số vòng tìm lại tối đa |
 | `RAG_HISTORY_TURNS` | 5 | số lượt gần nhất |
+| `RAG_WEB_ENABLED` | true | bật/tắt nhánh web 3GPP |
+| `RAG_WEB_TOP` / `RAG_WEB_FETCH_TOP` | 3 / 2 | số kết quả / số trang tải |
+| `RAG_WEB_EVIDENCE` | 6 | số đoạn web tối đa sau merge |
+| `RAG_WEB_SEARCH_TTL` / `RAG_WEB_PAGE_TTL` | 86400 / 604800 | cache search / trang (giây) |
 | `SYNTH_MAX_TOKENS` | 8192 | ngân sách token cho câu trả lời |
 
 `LLM_MAX_TOKENS` (mặc định 4096) dùng cho các agent JSON; Synthesizer dùng

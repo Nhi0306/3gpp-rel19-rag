@@ -13,6 +13,8 @@ SPARSE_PARTS_DIR = RAG_DIR / "sparse-parts"
 SPARSE_CURSOR = RAG_DIR / "sparse-cursor.json"
 RAG_DB = Path(CFG["RAG_DB"])
 RAG_DB.parent.mkdir(parents=True, exist_ok=True)
+RAG_WEB_CACHE = RAG_DIR / "web-cache"
+RAG_WEB_CACHE.mkdir(parents=True, exist_ok=True)
 
 COLLECTION = CFG["QDRANT_COLLECTION"]
 SPARSE_COLLECTION = CFG["SPARSE_COLLECTION"]

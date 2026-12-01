@@ -1,6 +1,7 @@
 """Agent 2: Retriever - dense || sparse cho tung sub-query, va buoc merge."""
 from __future__ import annotations
 
+from config import CFG
 from rag import retrieval
 from rag.agents.common import trace
 from rag.state import RAGState
@@ -20,6 +21,7 @@ def retrieve(state: RAGState) -> dict:
     for h in hits:
         h["round"] = rnd
         h["sub_query"] = query
+        h["source_type"] = "local"
     log.info("retrieve: %d hit cho %r", len(hits), query)
     return {
         "candidates": hits,
@@ -28,20 +30,28 @@ def retrieve(state: RAGState) -> dict:
 
 
 def merge(state: RAGState) -> dict:
-    """Gop ket qua cac sub-query cua vong hien tai, dedupe, lay top 24."""
+    """Gop ket qua local + web cua vong hien tai, dedupe, giu quota 2 nguon."""
     cands = state.get("candidates") or []
     if not cands:
         return {"evidence": [], "trace": [trace("merge", evidence=0)]}
     latest = max(int(c.get("round", 0)) for c in cands)
     cands = [c for c in cands if int(c.get("round", 0)) == latest]
 
-    best: dict[str, dict] = {}
+    local: dict[str, dict] = {}
+    web: dict[str, dict] = {}
     for c in cands:
+        bucket = web if c.get("source_type") == "web" else local
         cid = c["id"]
-        if cid not in best or c["score"] > best[cid]["score"]:
-            best[cid] = c
-    ranked = sorted(best.values(), key=lambda x: x["score"], reverse=True)[:24]
+        if cid not in bucket or c["score"] > bucket[cid]["score"]:
+            bucket[cid] = c
+
+    local_ranked = sorted(local.values(), key=lambda x: x["score"], reverse=True)[:24]
+    web_ranked = sorted(web.values(), key=lambda x: x["score"], reverse=True)[:CFG["RAG_WEB_EVIDENCE"]]
+    ranked = local_ranked + web_ranked
     return {
         "evidence": ranked,
-        "trace": [trace("merge", evidence=len(ranked), round=latest)],
+        "trace": [trace(
+            "merge", evidence=len(ranked), local=len(local_ranked),
+            web=len(web_ranked), round=latest,
+        )],
     }
