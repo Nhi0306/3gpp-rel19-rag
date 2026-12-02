@@ -1,0 +1,5 @@
+# NWDAF synthetic-data simulator only.
+# Khong dua vao requirements.txt de giu image web/RAG gon.
+numpy==2.2.6
+pandas==3.0.3
+pyarrow==25.0.1

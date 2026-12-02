@@ -228,8 +228,9 @@ Các biến chính:
 
 ## 8. Vận hành
 
-Phụ thuộc Python: `requests beautifulsoup4 lxml python-docx tiktoken python-dotenv
-openpyxl qdrant-client langgraph langchain-openai fastapi uvicorn pandas numpy pyarrow`.
+Phụ thuộc runtime/pipeline: `requests beautifulsoup4 lxml python-docx tiktoken
+python-dotenv openpyxl qdrant-client langgraph langchain-openai fastapi uvicorn`.
+Simulator cần thêm: `pip install -r requirements-sim.txt` (`numpy pandas pyarrow`).
 
 ```powershell
 # pipeline dữ liệu
@@ -333,6 +334,18 @@ sự cố thật.
 Với cùng `--scenario`, `--profile` (hoặc `--days`), `--seed` và `--start`, các
 file Parquet sinh ra giống nhau byte-for-byte; chỉ `created_at` trong
 `manifest.json` thay đổi. SHA256 của từng file nằm trong manifest để kiểm tra.
+
+### 9.4. Kiểm tra output
+
+```powershell
+python scripts\nwdaf_validate.py --dir Rel-19\nwdaf-sim\runs\<run_id>
+python scripts\nwdaf_validate.py --root Rel-19\nwdaf-sim\runs --skip-hash
+```
+
+Validator kiểm tra manifest/SHA256/row count/columns, topology, biên KPI,
+quan hệ success ≤ attempts, khóa duy nhất, timestamp, 10 analytic ID, label
+ground-truth và incident. Exit code khác `0` nếu có lỗi; `--skip-hash` bỏ qua
+SHA256 để kiểm tra nhanh.
 
 ---
 
