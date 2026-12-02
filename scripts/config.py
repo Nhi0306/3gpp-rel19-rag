@@ -123,6 +123,8 @@ CFG = {
     "RAG_HISTORY_TURNS": _i("RAG_HISTORY_TURNS", 5),
     "RAG_HISTORY_CHARS": _i("RAG_HISTORY_CHARS", 700),
     "RAG_DB": _s("RAG_DB", str(REL19_ROOT / "rag" / "rag.sqlite")),
+    # ---- NWDAF synthetic-data simulator ----
+    "NWDAF_SIM_DIR": _s("NWDAF_SIM_DIR", str(REL19_ROOT / "nwdaf-sim")),
     # sparse bm25
     "SPARSE_VECTOR_NAME": _s("SPARSE_VECTOR_NAME", "bm25"),
     "SPARSE_COLLECTION": _s("SPARSE_COLLECTION") or f"{_s('QDRANT_COLLECTION', '3gpp_rel19')}_sparse",

@@ -219,6 +219,7 @@ Các biến chính:
 | `RAG_WEB_EVIDENCE` | 6 | số đoạn web tối đa sau merge |
 | `RAG_WEB_SEARCH_TTL` / `RAG_WEB_PAGE_TTL` | 86400 / 604800 | cache search / trang (giây) |
 | `SYNTH_MAX_TOKENS` | 8192 | ngân sách token cho câu trả lời |
+| `NWDAF_SIM_DIR` | `Rel-19/nwdaf-sim` | thư mục output của NWDAF simulator |
 
 `LLM_MAX_TOKENS` (mặc định 4096) dùng cho các agent JSON; Synthesizer dùng
 `SYNTH_MAX_TOKENS` để câu trả lời dài không bị cắt.
@@ -228,7 +229,7 @@ Các biến chính:
 ## 8. Vận hành
 
 Phụ thuộc Python: `requests beautifulsoup4 lxml python-docx tiktoken python-dotenv
-openpyxl qdrant-client langgraph langchain-openai fastapi uvicorn`.
+openpyxl qdrant-client langgraph langchain-openai fastapi uvicorn pandas numpy pyarrow`.
 
 ```powershell
 # pipeline dữ liệu
@@ -252,7 +253,90 @@ Cập nhật hàng tuần: Task Scheduler `3GPP-Rel19-WeeklyUpdate` chạy **Ch�
 
 ---
 
-## 9. Kết quả hiện tại
+## 9. NWDAF synthetic-data simulator
+
+Mô phỏng dữ liệu tổng hợp để prototype NWDAF. Phần này **không** huấn luyện
+model và **không** đánh giá model; mục tiêu là sinh đủ raw KPI, event, analytics
+5 phút và ground-truth label để thử pipeline NWDAF. Toàn bộ dữ liệu là synthetic,
+không chứa dữ liệu thuê bao thật.
+
+```powershell
+python scripts\nwdaf_sim.py --list
+python scripts\nwdaf_sim.py --scenario normal_week --profile dev --seed 42
+python scripts\nwdaf_sim.py --scenario mixed_anomaly --profile full --seed 7
+
+# smoke test 1 ngày, ghi đè output
+python scripts\nwdaf_sim.py --scenario flash_crowd --profile dev --days 1 `
+  --seed 42 --out .\Rel-19\nwdaf-sim\smoke_flash --force
+```
+
+`--start` nhận timestamp UTC (mặc định `2026-01-05T00:00:00Z`); `--days` override
+số ngày của profile; `--force` xoá Parquet/manifest cũ trong thư mục output.
+Output mặc định nằm tại `NWDAF_SIM_DIR/runs/<run_id>`, ví dụ
+`Rel-19/nwdaf-sim/runs/mixed_anomaly_full_seed7_30d_20260105T0000Z`.
+
+### 9.1. Profile và scenario
+
+| Profile | Thời lượng | Ghi chú |
+|---|---|---|
+| `dev` | 7 ngày | tất cả scenario, phù hợp smoke test |
+| `full` | 30 ngày cho `normal_week` / `mixed_anomaly`; 7 ngày cho scenario sự cố | dùng cho bộ dữ liệu lớn |
+
+| Scenario | Nội dung |
+|---|---|
+| `normal_week` | Không có sự cố; chỉ có pattern ngày/đêm, nhiễu và biến động bình thường |
+| `busy_hour` | Giờ cao điểm 19:00–21:00 mỗi ngày; label là `context`, không phải anomaly |
+| `flash_crowd` | eMBB/mMTC tăng đột biến tại 2–3 cell; load, latency và loss tăng |
+| `urllc_sla` | URLLC vượt latency/loss budget nhưng không cần load spike tương ứng |
+| `nf_overload` | AMF/SMF/UPF quá tải CPU/memory, tăng session failure |
+| `handover_storm` | Handover attempt/failure và RLF tăng mạnh tại một nhóm cell |
+| `mixed_anomaly` | Nhiều sự cố liên tiếp; bản `full` có overlap flash-crowd + handover-storm ở ngày 24 |
+
+Topology cố định: **7 site × 3 sector = 21 cell**, 3 slice `embb` / `urllc` /
+`mmtc`, **1.000 UE** và **13 NF instance**. KPI thô ở độ phân giải 1 phút;
+analytics và label ở độ phân giải 5 phút.
+
+### 9.2. Output
+
+| File | Nội dung |
+|---|---|
+| `cells.parquet`, `slices.parquet`, `ues.parquet`, `nfs.parquet` | Topology, slice budget, UE profile và NF instance tĩnh |
+| `cell_slice_kpi_1min.parquet` | KPI 1 phút theo cell-slice: active UE, PRB UL/DL, throughput, latency, loss, jitter, BLER, handover, PDU session, CPU/memory/backhaul/energy, availability |
+| `nf_kpi_1min.parquet` | KPI 1 phút theo NF: CPU, memory, queue depth, request rate, session setup, latency, availability |
+| `events.parquet` | Event stream: arrival/departure, handover failure burst, SLA violation, NF saturation, RLF, PDU failure, heartbeat |
+| `nwdaf_analytics_5min.parquet` | 10 loại analytics 5 phút, có `category`, `anomaly_score`, `severity`, `trend`, `sla_met`, `details` |
+| `labels_5min.parquet` | Ground truth theo cell-slice và NF: `is_anomaly`, `label_type` (`normal`/`context`/`anomaly`), `anomaly_type`, `incident_ids`, `severity`, `root_cause` |
+| `incidents.parquet` | Cửa sổ sự cố, cell/slice/NF bị ảnh hưởng, severity và danh sách analytics kỳ vọng |
+| `manifest.json` | Seed, profile, scenario, time range, row counts, SHA256/columns từng file và cấu hình synthetic |
+
+Các analytic ID trong `nwdaf_analytics_5min.parquet`:
+
+| Analytic ID | Scope | Ý nghĩa |
+|---|---|---|
+| `SLICE_LOAD` | cell-slice | PRB trung bình; `low`/`medium`/`high`/`critical` |
+| `QOS_SUSTAINABILITY` | cell-slice | Margin latency so với budget của slice |
+| `PDU_SESSION` | cell-slice | Số PDU session trung bình |
+| `ABNORMAL_BEHAVIOUR` | cell-slice | Điểm bất thường tổng hợp từ load, latency, loss, session |
+| `NETWORK_PERFORMANCE` | cell | Điểm hiệu năng tổng hợp, có phạt handover success và RLF |
+| `HANDOVER` | cell | Tỷ lệ handover thành công |
+| `UE_MOBILITY` | cell | Cường độ mobility |
+| `ENERGY_EFFICIENCY` | cell | Throughput trên mỗi watt |
+| `CONGESTION` | cell | Mức sử dụng backhaul |
+| `NF_LOAD` | NF | Max CPU/memory của NF |
+
+Ghi chú: `manifest.json` ghi `contains_real_subscriber_data: false` và
+`config.synthetic: true`. `busy_hour` được label là `context` để phân biệt với
+sự cố thật.
+
+### 9.3. Tái lập
+
+Với cùng `--scenario`, `--profile` (hoặc `--days`), `--seed` và `--start`, các
+file Parquet sinh ra giống nhau byte-for-byte; chỉ `created_at` trong
+`manifest.json` thay đổi. SHA256 của từng file nằm trong manifest để kiểm tra.
+
+---
+
+## 10. Kết quả hiện tại
 
 - **1.687** spec Rel-19 → **214.013** chunk (đã bỏ bảng `change history`).
 - Qdrant dense: **214.013** point; sparse BM25: **214.013** point.
@@ -261,7 +345,7 @@ Cập nhật hàng tuần: Task Scheduler `3GPP-Rel19-WeeklyUpdate` chạy **Ch�
 
 ---
 
-## 10. Giới hạn đã biết
+## 11. Giới hạn đã biết
 
 - Qdrant không hỗ trợ thêm sparse vector vào collection đã tồn tại → phải tách
   `3gpp_rel19_sparse` và hợp nhất phía client.
