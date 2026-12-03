@@ -499,7 +499,10 @@ header. Đặt `NWDAF_MCP_TOKEN` khi endpoint public; `NWDAF_MCP_ALLOWED_HOSTS` 
 python scripts\nwdaf\export_seed.py --out dist\nwdaf-seed.tar.gz
 ```
 
-Upload file lên S3/R2/GitHub Release (private hoặc signed URL), rồi đặt trên Render:
+Bản seed hiện tại đã đăng ở GitHub Release `nwdaf-seed-v1`:
+`https://github.com/Nhi0306/3gpp-rel19-rag/releases/download/nwdaf-seed-v1/nwdaf-seed.tar.gz`
+(SHA256 `04df58e974f659f89e389e617e0212e5772b9511052fa96fc6e46e7f7b926b10`).
+Có thể upload lại lên S3/R2/GitHub Release (private hoặc signed URL), rồi đặt trên Render:
 
 | Biến | Giá trị |
 |---|---|
