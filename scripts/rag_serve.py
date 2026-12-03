@@ -16,14 +16,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import uvicorn  # noqa: E402
 
-from rag.api import app  # noqa: E402
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Web server RAG 3GPP Rel-19")
     parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
     args = parser.parse_args()
+
+    # config.py builds NWDAF_MCP_URL from PORT at import time, so set it before
+    # importing config-dependent modules.
+    os.environ.setdefault("PORT", str(args.port))
+    from nwdaf.bootstrap import bootstrap  # noqa: PLC0415
+    from rag.api import app  # noqa: PLC0415
+
+    bootstrap()
     uvicorn.run(app, host=args.host, port=args.port)
 
 

@@ -181,12 +181,13 @@ python scripts\rag_serve.py --port 8080
 | `POST /api/chat/stream` | SSE: `session` → `step`… → `token`… → `done` (kèm citations) |
 
 Giao diện web tĩnh nằm ở `scripts/rag/web/index.html`: chọn phiên, stream câu trả lời,
-hiển thị nguồn kèm trích đoạn và badge **Local** / **3GPP Web** (web có link + ngày truy cập),
+hiển thị nguồn kèm trích đoạn và badge **Local** / **3GPP Web** / **NWDAF MCP**
+(web có link + ngày truy cập; NWDAF có tool/scenario và nhãn synthetic),
 cảnh báo khi Verifier không xác nhận. Cột phải **Hoạt động**
 hiện tiến trình từng agent theo thời gian thực (SSE `step`), kèm chi tiết: spec/section,
-sub-query, top đoạn tìm được (score + snippet), đoạn được giữ, model/token và vấn đề trích dẫn;
-có nút **Xem JSON** để xem meta thô. Cột kéo rộng 240–480px, thu gọn bằng nút trên header;
-mở lại phiên cũ sẽ hiện lịch sử từ bảng `llm_calls`.
+sub-query, top đoạn tìm được (score + snippet), các NWDAF tool đã gọi, đoạn được giữ,
+model/token và vấn đề trích dẫn; có nút **Xem JSON** để xem meta thô. Cột kéo rộng
+240–480px, thu gọn bằng nút trên header; mở lại phiên cũ sẽ hiện lịch sử từ bảng `llm_calls`.
 
 ---
 
@@ -219,7 +220,11 @@ Các biến chính:
 | `RAG_WEB_EVIDENCE` | 6 | số đoạn web tối đa sau merge |
 | `RAG_WEB_SEARCH_TTL` / `RAG_WEB_PAGE_TTL` | 86400 / 604800 | cache search / trang (giây) |
 | `SYNTH_MAX_TOKENS` | 8192 | ngân sách token cho câu trả lời |
-| `NWDAF_SIM_DIR` | `Rel-19/nwdaf-sim` | thư mục output của NWDAF simulator |
+| `NWDAF_SIM_DIR` | `Rel-19/nwdaf-sim` | thư mục output/cache/models của NWDAF |
+| `NWDAF_MCP_ENABLED` | true | bật client MCP trong graph RAG |
+| `NWDAF_MCP_URL` | `http://127.0.0.1:${PORT}/mcp/` | endpoint MCP nội bộ |
+| `NWDAF_MCP_TOKEN` | rỗng | bearer token cho `/mcp/` (nên đặt khi public) |
+| `NWDAF_MCP_MAX_CALLS` / `NWDAF_MCP_MAX_ROWS` | 3 / 20 | giới hạn tool call và số dòng mỗi call |
 
 `LLM_MAX_TOKENS` (mặc định 4096) dùng cho các agent JSON; Synthesizer dùng
 `SYNTH_MAX_TOKENS` để câu trả lời dài không bị cắt.
@@ -230,7 +235,8 @@ Các biến chính:
 
 Phụ thuộc runtime/pipeline: `requests beautifulsoup4 lxml python-docx tiktoken
 python-dotenv openpyxl qdrant-client langgraph langchain-openai fastapi uvicorn`.
-Simulator cần thêm: `pip install -r requirements-sim.txt` (`numpy pandas pyarrow`).
+NWDAF inference/MCP dùng chung `requirements.txt` (`numpy pandas pyarrow
+scikit-learn joblib mcp`); simulator chỉ cần thêm `pip install -r requirements-sim.txt`.
 
 ```powershell
 # pipeline dữ liệu
@@ -349,24 +355,6 @@ SHA256 để kiểm tra nhanh.
 
 ---
 
-## 10. Kết quả hiện tại
-
-- **1.687** spec Rel-19 → **214.013** chunk (đã bỏ bảng `change history`).
-- Qdrant dense: **214.013** point; sparse BM25: **214.013** point.
-- Truy vấn mẫu (TS 23.501 §5.6.1 — PDU Session): 7 bước agent, không refine,
-  ~29 giây, ~4.3k token vào / ~2.4k token ra.
-
----
-
-## 11. Giới hạn đã biết
-
-- Qdrant không hỗ trợ thêm sparse vector vào collection đã tồn tại → phải tách
-  `3gpp_rel19_sparse` và hợp nhất phía client.
-- Nếu `max_tokens` quá thấp, câu trả lời có thể rỗng. Vì vậy Synthesizer có ngân
-  sách riêng (`SYNTH_MAX_TOKENS`) và fallback sang `gpt-4o-mini` khi nội dung rỗng.
-- Nếu sparse index chưa sẵn sàng, retrieval tự fallback về dense-only.
-- Corpus chỉ gồm Rel-19; câu hỏi về release khác sẽ được trả lời là thiếu dữ liệu.
-
 ### 9.5. Huấn luyện baseline model
 
 Các model baseline dùng `scikit-learn` (`HistGradientBoosting`) trên feature 5 phút
@@ -421,3 +409,116 @@ python scripts\nwdaf_predict.py --model Rel-19\nwdaf-sim\models\rootcause `
 `--scenario` lấy từ `cache/meta.json` (các giá trị `normal_week`, `mixed_anomaly`,
 `busy_hour`, `flash_crowd`, `urllc_sla`, `nf_overload`, `handover_storm`).
 Với rootcause, dùng `--only-anomaly` để chỉ chấm các dòng ground-truth anomaly.
+
+### 9.6. NWDAF MCP server và client
+
+MCP server được mount tại `/mcp/` trong cùng FastAPI app, dùng chung port và
+volume với web/RAG. Client MCP nằm trong graph: Supervisor sinh `nwdaf_calls`,
+node `mcp` gọi tool, rồi merge evidence với `source_type="nwdaf"` để
+Synthesizer trích dẫn như nguồn thứ ba bên cạnh spec và 3GPP Web.
+
+```powershell
+# Chạy MCP standalone để kiểm tra (stdio mặc định)
+python scripts\nwdaf\mcp_server.py
+
+# Hoặc Streamable HTTP trên port riêng
+$env:NWDAF_MCP_TRANSPORT='streamable-http'
+$env:NWDAF_MCP_PORT='8001'
+python scripts\nwdaf\mcp_server.py
+```
+
+7 tool:
+
+| Tool | Mục đích |
+|---|---|
+| `nwdaf_health` | kiểm tra cache/model sẵn sàng |
+| `nwdaf_list_scenarios` | liệt kê 7 scenario và số dòng |
+| `nwdaf_model_info` | metadata + test metrics của 4 task |
+| `nwdaf_anomaly_alerts` | anomaly score, alert rate, top cell/slice |
+| `nwdaf_sla_risks` | xác suất vi phạm SLA bucket kế tiếp |
+| `nwdaf_forecast_prb` | dự báo PRB bucket kế tiếp + MAE/RMSE/R² |
+| `nwdaf_root_cause` | phân bố root cause trên các dòng anomaly |
+
+Tool trả summary + tối đa 20 dòng, không trả toàn bộ Parquet. Inference chạy
+trong thread để không chặn event loop MCP. Client có timeout, cache tool catalog
+và giới hạn 3 call/câu.
+
+Cấu hình remote cho OpenCode/Claude/Cursor (Streamable HTTP):
+
+```json
+{
+  "mcpServers": {
+    "nwdaf-rel19": {
+      "type": "http",
+      "url": "https://threegpp-rel19-rag.onrender.com/mcp/",
+      "headers": { "Authorization": "Bearer <NWDAF_MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+Nếu dùng client chỉ hỗ trợ stdio, chạy cầu nối `mcp-remote` với cùng URL và
+header. Đặt `NWDAF_MCP_TOKEN` khi endpoint public; `NWDAF_MCP_ALLOWED_HOSTS` và
+`NWDAF_MCP_ALLOWED_ORIGINS` kiểm soát DNS-rebinding. Đặt
+`NWDAF_MCP_DNS_REBINDING=false` chỉ khi đã có token và chấp nhận mở host check.
+
+---
+
+## 10. Kết quả hiện tại
+
+- **1.687** spec Rel-19 → **214.013** chunk (đã bỏ bảng `change history`).
+- Qdrant dense: **214.013** point; sparse BM25: **214.013** point.
+- Truy vấn mẫu (TS 23.501 §5.6.1 — PDU Session): 7 bước agent, không refine,
+  ~29 giây, ~4.3k token vào / ~2.4k token ra.
+
+---
+
+## 11. Giới hạn đã biết
+
+- Qdrant không hỗ trợ thêm sparse vector vào collection đã tồn tại → phải tách
+  `3gpp_rel19_sparse` và hợp nhất phía client.
+- Nếu `max_tokens` quá thấp, câu trả lời có thể rỗng. Vì vậy Synthesizer có ngân
+  sách riêng (`SYNTH_MAX_TOKENS`) và fallback sang `gpt-4o-mini` khi nội dung rỗng.
+- Nếu sparse index chưa sẵn sàng, retrieval tự fallback về dense-only.
+- Corpus chỉ gồm Rel-19; câu hỏi về release khác sẽ được trả lời là thiếu dữ liệu.
+
+---
+
+## 12. Triển khai Render + volume NWDAF
+
+`render.yaml` dùng plan **Standard** (2 GB RAM) và persistent disk 5 GB mount tại
+`/app/Rel-19/nwdaf-sim`. Render free không hỗ trợ persistent disk; plan Starter
+512 MB có thể OOM khi load cache 30 ngày.
+
+### 12.1. Đóng gói seed (cache + models)
+
+`Rel-19/` bị gitignore, nên không commit Parquet/model. Tạo archive nhỏ chỉ gồm
+`cache/` và `models/`:
+
+```powershell
+python scripts\nwdaf\export_seed.py --out dist\nwdaf-seed.tar.gz
+```
+
+Upload file lên S3/R2/GitHub Release (private hoặc signed URL), rồi đặt trên Render:
+
+| Biến | Giá trị |
+|---|---|
+| `NWDAF_SEED_URL` | URL tải `nwdaf-seed.tar.gz` |
+| `NWDAF_SEED_SHA256` | SHA256 in ra khi export (khuyến nghị) |
+| `NWDAF_BOOTSTRAP_REQUIRED` | `true` nếu muốn fail-fast khi thiếu dữ liệu |
+| `NWDAF_SIM_DIR` | `/app/Rel-19/nwdaf-sim` |
+
+Khi container khởi động, `scripts/rag_serve.py` gọi `nwdaf.bootstrap`:
+nếu volume đã có `cache/meta.json` và đủ 4 model thì bỏ qua; nếu chưa, tải/
+giải nén seed vào volume. Có thể dùng `NWDAF_SEED_PATH` thay URL khi mount file
+local. `NWDAF_BOOTSTRAP_FORCE=true` buộc ghi đè.
+
+### 12.2. Endpoint cho client ngoài
+
+- Nội bộ RAG gọi `http://127.0.0.1:${PORT}/mcp/` (mặc định).
+- OpenCode/Claude/Cursor dùng `https://<service>.onrender.com/mcp/` kèm header
+  `Authorization: Bearer <NWDAF_MCP_TOKEN>`.
+- Cập nhật `NWDAF_MCP_ALLOWED_HOSTS` / `NWDAF_MCP_ALLOWED_ORIGINS` nếu đổi tên
+  service hoặc dùng custom domain.
+- Kiểm tra: `GET /api/health` (có `nwdaf.ready` và `mcp`) và
+  `GET /api/mcp/health` (probe thực tế, trả danh sách 7 tool).

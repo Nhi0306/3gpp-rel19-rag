@@ -25,6 +25,9 @@ Quy tắc bắt buộc:
 7. NGỮ CẢNH có thể gồm đoạn spec (Local) và trang 3GPP Web. Cả hai đều dùng được.
    Ưu tiên spec cho quy định kỹ thuật; với thông tin chỉ có trên web (tổng quan, tin tức, work plan),
    nêu rõ đó là thông tin từ trang 3GPP Web.
+8. Nguồn NWDAF MCP là kết quả model trên dữ liệu synthetic, KHÔNG phải quy định 3GPP
+   và không phải số liệu live. Khi dùng nguồn NWDAF, nêu rõ scenario, cell/slice và
+   đây là dự đoán synthetic. Không gán kết quả NWDAF cho nội dung spec.
 """
 
 
@@ -36,6 +39,9 @@ def synthesizer(state: RAGState) -> dict:
             "Tài liệu Rel-19 hiện có không chứa thông tin để trả lời câu hỏi này.\n\n"
             "Bạn có thể thử nêu rõ số hiệu spec hoặc điều khoản (ví dụ: TS 23.501 §5.7)."
         )
+        mcp_error = state.get("mcp_error") or ""
+        if mcp_error:
+            answer += f"\n\nNWDAF MCP cũng không trả về kết quả: {mcp_error[:300]}"
         return {
             "answer": answer, "citations": [],
             "trace": [trace("synthesizer", evidence=0)],

@@ -4,6 +4,7 @@ from __future__ import annotations
 from config import CFG
 from rag.agents.common import schema_hint, trace, usage_dict
 from rag.llm import Usage, call_json, model_name
+from rag.mcp_client import client as mcp_client
 from rag.schemas import Plan
 from rag.state import RAGState
 from rel19.common import log
@@ -26,7 +27,39 @@ Quy tắc:
   hãy viết lại thành câu đầy đủ dựa trên lịch sử.
 - language: "vi" nếu người dùng hỏi tiếng Việt, ngược lại "en".
 - intent: lookup | compare | procedure | definition | other.
+- nwdaf_calls: CHỈ dùng khi câu hỏi cần dữ liệu vận hành/dự đoán của NWDAF
+  (anomaly, SLA, PRB, root cause, cell/slice/scenario, KPI synthetic).
+  Với câu hỏi quy định 3GPP thuần tuý thì để [].
+  Chọn tool từ danh sách dưới đây, tối đa 3 call. Không bịa tên tool.
+  Nếu người dùng không nêu scenario, bỏ trống để tool dùng mặc định.
+  Nếu không chắc, để [] — RAG vẫn trả lời bằng tài liệu.
+
+NWDAF tools hiện có:
+{tools}
 """
+
+
+def _catalog_text(tools: list[dict]) -> str:
+    if not tools:
+        return "(không có tool NWDAF; đừng tạo nwdaf_calls)"
+    lines = []
+    for tool in tools:
+        schema = tool.get("input_schema") or {}
+        props = schema.get("properties") or {}
+        required = set(schema.get("required") or [])
+        args = []
+        for name, spec in props.items():
+            typ = spec.get("type") or "any"
+            default = spec.get("default")
+            suffix = ""
+            if name in required:
+                suffix = " (bắt buộc)"
+            elif default is not None:
+                suffix = f" (mặc định {default!r})"
+            args.append(f"{name}: {typ}{suffix}")
+        desc = " ".join(str(tool.get("description") or "").split())[:220]
+        lines.append(f"- {tool.get('name')}({', '.join(args)}): {desc}")
+    return "\n".join(lines)
 
 
 def supervisor(state: RAGState) -> dict:
@@ -37,13 +70,18 @@ def supervisor(state: RAGState) -> dict:
     if refine:
         iterations += 1
 
+    tools = mcp_client().tool_catalog()
     user = f"Lịch sử hội thoại gần đây:\n{history}\n\nCâu hỏi hiện tại: {question}"
     if refine:
         user += f"\n\nLần tìm trước thiếu thông tin: {refine}\nHãy viết lại truy vấn để bù phần thiếu."
 
     try:
         plan, usage = call_json(
-            "supervisor", SYSTEM.format(schema=schema_hint(Plan)), user, Plan, temperature=0.1,
+            "supervisor",
+            SYSTEM.format(schema=schema_hint(Plan), tools=_catalog_text(tools)),
+            user,
+            Plan,
+            temperature=0.1,
         )
     except Exception as exc:  # noqa: BLE001
         log.warning("supervisor fallback: %s", exc)
@@ -54,17 +92,53 @@ def supervisor(state: RAGState) -> dict:
     if not subs:
         subs = [question]
     specs = [s.strip() for s in plan.specs if s.strip()][:3]
+    calls = _validated_calls(plan, tools)
 
-    log.info("supervisor: intent=%s specs=%s subs=%s", plan.intent, specs, subs)
+    log.info("supervisor: intent=%s specs=%s subs=%s nwdaf_calls=%d",
+             plan.intent, specs, subs, len(calls))
     return {
         "language": plan.language or "vi",
         "intent": plan.intent or "lookup",
         "specs": specs,
         "section": plan.section or "",
         "sub_queries": subs,
+        "nwdaf_calls": calls,
         "refine_hint": "",
         "iterations": iterations,
         "trace": [trace("supervisor", intent=plan.intent, specs=specs,
-                        section=plan.section, sub_queries=subs)],
+                        section=plan.section, sub_queries=subs,
+                        nwdaf_calls=len(calls))],
         "usage": [usage_dict(usage)],
     }
+
+
+def _validated_calls(plan: Plan, tools: list[dict]) -> list[dict]:
+    """Keep only real tool names and clamp arguments to our safety budget."""
+    if not tools or not plan.nwdaf_calls:
+        return []
+    known = {t["name"]: t for t in tools if t.get("name")}
+    max_calls = max(1, int(CFG["NWDAF_MCP_MAX_CALLS"]))
+    max_rows = max(1, int(CFG["NWDAF_MCP_MAX_ROWS"]))
+    calls: list[dict] = []
+    for item in plan.nwdaf_calls[:max_calls]:
+        name = str(item.tool or "").strip()
+        if name not in known:
+            log.info("supervisor: dropping unknown NWDAF tool %r", name)
+            continue
+        args = (
+            item.arguments.model_dump(exclude_none=True)
+            if hasattr(item.arguments, "model_dump")
+            else dict(item.arguments or {})
+        )
+        allowed = set(((known[name].get("input_schema") or {}).get("properties") or {}).keys())
+        if allowed:
+            args = {k: v for k, v in args.items() if k in allowed}
+        else:
+            args = {}
+        if "limit" in args:
+            try:
+                args["limit"] = max(1, min(int(args["limit"]), max_rows))
+            except (TypeError, ValueError):
+                args.pop("limit", None)
+        calls.append({"tool": name, "arguments": args})
+    return calls

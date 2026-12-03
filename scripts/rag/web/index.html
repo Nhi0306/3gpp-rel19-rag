@@ -222,6 +222,7 @@
   .tag { background: #1c2b45; color: #9dc0ff; border-radius: 5px; padding: 1px 6px;
          font-size: 12px; font-weight: 600; }
   .tag.web { background: #173229; color: #7ee2b8; }
+  .tag.nwdaf { background: #2d2340; color: #d7b4ff; }
   .src-meta { color: var(--muted); font-size: 12px; }
   .sources a { color: var(--accent); text-decoration: none; }
   .sources a:hover { text-decoration: underline; }
@@ -339,6 +340,7 @@ const AGENT_LABEL = {
   supervisor: "Phân tích câu hỏi",
   retrieve: "Tìm tài liệu (dense + BM25)",
   web: "Tìm trang 3GPP",
+  mcp: "Gọi NWDAF MCP",
   merge: "Gộp kết quả",
   grader: "Chấm độ liên quan",
   synthesizer: "Viết câu trả lời",
@@ -473,6 +475,7 @@ function actMeta(ev) {
       if (m.intent) parts.push(m.intent);
       if ((m.specs || []).length) parts.push("spec " + m.specs.join(", "));
       if ((m.sub_queries || []).length) parts.push(`${m.sub_queries.length} truy vấn`);
+      if ((m.nwdaf_calls || []).length) parts.push(`${m.nwdaf_calls.length} NWDAF`);
       return parts.join(" · ");
     }
     case "retrieve": {
@@ -486,8 +489,13 @@ function actMeta(ev) {
       return `${q ? q + " · " : ""}${m.results ?? 0} kết quả · ${m.fetched ?? 0} trang` +
              (m.cached ? ` · cache ${m.cached}` : "");
     }
+    case "mcp": {
+      const ok = (m.results || []).filter((r) => r.ok).length;
+      return `${m.calls ?? 0} tool · ${ok} thành công · ${m.evidence ?? 0} nguồn`;
+    }
     case "merge":
-      return `${m.candidates ?? "?"} → ${m.evidence ?? 0} đoạn sau khi gộp`;
+      return `${m.candidates ?? "?"} → ${m.evidence ?? 0} đoạn sau khi gộp` +
+             ((m.nwdaf || 0) ? ` · ${m.nwdaf} NWDAF` : "");
     case "grader":
       return `giữ ${m.kept ?? 0}/${m.total ?? "?"} đoạn · ` +
              `${m.sufficient ? "đủ thông tin" : "cần tìm lại"}`;
@@ -543,9 +551,12 @@ function addRefs(parent, refs, withRank) {
     const card = mkEl("div", "act-ref");
     const head = mkEl("div", "act-ref-head");
     const isWeb = r.source_type === "web" || r.source === "web";
+    const isNwdaf = r.source_type === "nwdaf" || r.source === "mcp";
     const src = isWeb
       ? "3GPP Web"
-      : `TS ${r.spec || "?"}${r.section ? " §" + r.section : ""}`;
+      : isNwdaf
+        ? "NWDAF MCP"
+        : `TS ${r.spec || "?"}${r.section ? " §" + r.section : ""}`;
     head.append(mkEl("span", "act-ref-src",
       (withRank && r.rank ? `[${r.rank}] ` : "") + src));
     const score = Number(r.score);
@@ -555,6 +566,14 @@ function addRefs(parent, refs, withRank) {
     }
     card.append(head);
     if (r.title) card.append(mkEl("div", "act-ref-title", r.title));
+    if (isNwdaf) {
+      const bits = [
+        r.tool,
+        r.scenario ? `scenario ${r.scenario}` : "",
+        r.row_count != null ? `${r.row_count} dòng` : "",
+      ].filter(Boolean);
+      if (bits.length) card.append(mkEl("div", "act-ref-snip", bits.join(" · ")));
+    }
     if (isWeb && r.url) card.append(mkEl("div", "act-ref-snip", r.url));
     if (r.snippet) card.append(mkEl("div", "act-ref-snip", r.snippet));
     box.append(card);
@@ -595,6 +614,15 @@ function renderDetails(el, ev) {
       const qs = addSection(body, "Truy vấn");
       m.sub_queries.forEach((q, i) => addKV(qs, `${i + 1}.`, q));
     }
+    if ((m.nwdaf_calls || []).length) {
+      const nc = addSection(body, "NWDAF MCP");
+      m.nwdaf_calls.forEach((c, i) => {
+        const args = c.arguments && Object.keys(c.arguments).length
+          ? JSON.stringify(c.arguments)
+          : "{}";
+        addKV(nc, `${i + 1}. ${c.tool || "?"}`, args);
+      });
+    }
     addUsage(body, m);
   } else if (ev.node === "retrieve") {
     const sec = addSection(body);
@@ -621,12 +649,32 @@ function renderDetails(el, ev) {
       const top = addSection(body, "Trang 3GPP");
       addRefs(top, m.top, false);
     }
+  } else if (ev.node === "mcp") {
+    const sec = addSection(body);
+    addKV(sec, "Số tool", m.calls ?? 0);
+    addKV(sec, "Nguồn tạo được", m.evidence ?? 0);
+    addKV(sec, "Lỗi", m.errors ?? 0);
+    if ((m.results || []).length) {
+      const calls = addSection(body, "Kết quả tool");
+      m.results.forEach((r) => {
+        addKV(calls, r.tool || "?", r.ok ? "OK" : (r.error || "lỗi"));
+        if (r.ok && r.summary && Object.keys(r.summary).length) {
+          addKV(calls, "  summary", JSON.stringify(r.summary));
+        }
+      });
+    }
+    if (m.error) addKV(body, "Chi tiết lỗi", m.error);
+    if ((m.top || []).length) {
+      const top = addSection(body, "Nguồn NWDAF");
+      addRefs(top, m.top, false);
+    }
   } else if (ev.node === "merge") {
     const sec = addSection(body);
     addKV(sec, "Trước gộp", m.candidates ?? "?");
     addKV(sec, "Sau gộp", m.evidence ?? 0);
     addKV(sec, "Local", m.local ?? 0);
     addKV(sec, "Web", m.web ?? 0);
+    addKV(sec, "NWDAF", m.nwdaf ?? 0);
     if ((m.top || []).length) {
       const top = addSection(body, "Đoạn sau gộp");
       addRefs(top, m.top, false);
@@ -857,12 +905,17 @@ function renderSources(el, citations) {
   box.innerHTML = `<div class="head">Nguồn (${citations.length})</div><ol>` +
     citations.map((c) => {
       const web = c.source_type === "web" || c.source === "web";
+      const nwdaf = c.source_type === "nwdaf" || c.source === "mcp";
       const tag = web
         ? '<span class="tag web">3GPP Web</span>'
-        : `<span class="tag">TS ${esc(c.spec || "?")}</span>`;
+        : nwdaf
+          ? '<span class="tag nwdaf">NWDAF MCP</span>'
+          : `<span class="tag">TS ${esc(c.spec || "?")}</span>`;
       const meta = web
         ? (c.retrieved_at ? ` <span class="src-meta">truy cập ${esc(c.retrieved_at)}</span>` : "")
-        : ` v${esc(c.version || "—")} §${esc(c.section || "—")}`;
+        : nwdaf
+          ? ` <span class="src-meta">${esc(c.tool || "")} · scenario ${esc(c.scenario || "—")} · synthetic</span>`
+          : ` v${esc(c.version || "—")} §${esc(c.section || "—")}`;
       const title = web && c.url
         ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || c.url)}</a>`
         : esc(c.title || "");
@@ -888,11 +941,12 @@ function clearChat() {
   wrap.innerHTML = `
     <div class="empty">
       <h2>Hỏi về tài liệu 3GPP Rel-19</h2>
-      <div>Câu trả lời dựa trên tài liệu đã nạp và trang 3GPP, luôn kèm trích dẫn nguồn.</div>
+      <div>Câu trả lời dựa trên tài liệu đã nạp, trang 3GPP và NWDAF MCP; luôn kèm trích dẫn nguồn.</div>
       <div class="chips">
         <button class="chip">TS 23.501 quy định gì về PDU Session?</button>
         <button class="chip">So sánh 4G và 5G về QoS flow</button>
         <button class="chip">3GPP có work item mới nào về AI/ML?</button>
+        <button class="chip">NWDAF cảnh báo anomaly nào trong scenario mixed_anomaly?</button>
       </div>
     </div>`;
   wrap.querySelectorAll(".chip").forEach((b) =>

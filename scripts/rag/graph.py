@@ -7,6 +7,7 @@ from langgraph.types import Send
 from config import CFG
 from rag.agents.grader import after_grade, grader
 from rag.agents.history import load_history
+from rag.agents.mcp import mcp_retrieve
 from rag.agents.persist import persist
 from rag.agents.retriever import merge, retrieve
 from rag.agents.supervisor import supervisor
@@ -24,6 +25,8 @@ def fan_out(state: RAGState):
     # Web chay song song voi retrieval local, khong chan neu loi/cham.
     if CFG["RAG_WEB_ENABLED"]:
         sends.append(Send("web", {**state, "web_queries": queries}))
+    if state.get("nwdaf_calls"):
+        sends.append(Send("mcp", {**state}))
     return sends
 
 
@@ -33,6 +36,7 @@ def build_graph():
     g.add_node("supervisor", supervisor)
     g.add_node("retrieve", retrieve)
     g.add_node("web", web_retrieve)
+    g.add_node("mcp", mcp_retrieve)
     g.add_node("merge", merge)
     g.add_node("grader", grader)
     g.add_node("synthesizer", synthesizer)
@@ -41,9 +45,10 @@ def build_graph():
 
     g.set_entry_point("history")
     g.add_edge("history", "supervisor")
-    g.add_conditional_edges("supervisor", fan_out, ["retrieve", "web"])
+    g.add_conditional_edges("supervisor", fan_out, ["retrieve", "web", "mcp"])
     g.add_edge("retrieve", "merge")
     g.add_edge("web", "merge")
+    g.add_edge("mcp", "merge")
     g.add_edge("merge", "grader")
     g.add_conditional_edges(
         "grader", after_grade,

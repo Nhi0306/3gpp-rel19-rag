@@ -5,6 +5,7 @@
 Rel-19
 cache
 logs
+dist
 deploy
 **/__pycache__
 __pycache__

@@ -125,6 +125,28 @@ CFG = {
     "RAG_DB": _s("RAG_DB", str(REL19_ROOT / "rag" / "rag.sqlite")),
     # ---- NWDAF synthetic-data simulator ----
     "NWDAF_SIM_DIR": _s("NWDAF_SIM_DIR", str(REL19_ROOT / "nwdaf-sim")),
+    "NWDAF_CACHE_MAX_FRAMES": _i("NWDAF_CACHE_MAX_FRAMES", 1),
+    "NWDAF_SEED_URL": _s("NWDAF_SEED_URL"),
+    "NWDAF_SEED_PATH": _s("NWDAF_SEED_PATH"),
+    "NWDAF_SEED_SHA256": _s("NWDAF_SEED_SHA256").lower(),
+    "NWDAF_BOOTSTRAP_REQUIRED": _s("NWDAF_BOOTSTRAP_REQUIRED", "false").lower()
+    in ("1", "true", "yes", "on"),
+    "NWDAF_BOOTSTRAP_FORCE": _s("NWDAF_BOOTSTRAP_FORCE", "false").lower()
+    in ("1", "true", "yes", "on"),
+    # ---- NWDAF MCP server/client ----
+    "NWDAF_MCP_ENABLED": _s("NWDAF_MCP_ENABLED", "true").lower() in ("1", "true", "yes", "on"),
+    "NWDAF_MCP_URL": _s("NWDAF_MCP_URL") or f"http://127.0.0.1:{_s('PORT', '8000')}/mcp/",
+    "NWDAF_MCP_TOKEN": _s("NWDAF_MCP_TOKEN"),
+    "NWDAF_MCP_TIMEOUT": _f("NWDAF_MCP_TIMEOUT", 30.0),
+    "NWDAF_MCP_MAX_CALLS": _i("NWDAF_MCP_MAX_CALLS", 3),
+    "NWDAF_MCP_MAX_ROWS": _i("NWDAF_MCP_MAX_ROWS", 20),
+    "NWDAF_MCP_TOOL_TTL": _i("NWDAF_MCP_TOOL_TTL", 60),
+    "NWDAF_MCP_ALLOWED_HOSTS": _s(
+        "NWDAF_MCP_ALLOWED_HOSTS", "localhost,127.0.0.1,localhost:*,127.0.0.1:*"
+    ),
+    "NWDAF_MCP_ALLOWED_ORIGINS": _s("NWDAF_MCP_ALLOWED_ORIGINS"),
+    "NWDAF_MCP_DNS_REBINDING": _s("NWDAF_MCP_DNS_REBINDING", "true").lower()
+    in ("1", "true", "yes", "on"),
     # sparse bm25
     "SPARSE_VECTOR_NAME": _s("SPARSE_VECTOR_NAME", "bm25"),
     "SPARSE_COLLECTION": _s("SPARSE_COLLECTION") or f"{_s('QDRANT_COLLECTION', '3gpp_rel19')}_sparse",

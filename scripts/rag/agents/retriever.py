@@ -30,7 +30,7 @@ def retrieve(state: RAGState) -> dict:
 
 
 def merge(state: RAGState) -> dict:
-    """Gop ket qua local + web cua vong hien tai, dedupe, giu quota 2 nguon."""
+    """Gop ket qua local + web + NWDAF cua vong hien tai, dedupe, giu quota."""
     cands = state.get("candidates") or []
     if not cands:
         return {"evidence": [], "trace": [trace("merge", evidence=0)]}
@@ -39,19 +39,29 @@ def merge(state: RAGState) -> dict:
 
     local: dict[str, dict] = {}
     web: dict[str, dict] = {}
+    nwdaf: dict[str, dict] = {}
     for c in cands:
-        bucket = web if c.get("source_type") == "web" else local
+        source_type = c.get("source_type")
+        if source_type == "web":
+            bucket = web
+        elif source_type == "nwdaf":
+            bucket = nwdaf
+        else:
+            bucket = local
         cid = c["id"]
         if cid not in bucket or c["score"] > bucket[cid]["score"]:
             bucket[cid] = c
 
     local_ranked = sorted(local.values(), key=lambda x: x["score"], reverse=True)[:24]
     web_ranked = sorted(web.values(), key=lambda x: x["score"], reverse=True)[:CFG["RAG_WEB_EVIDENCE"]]
-    ranked = local_ranked + web_ranked
+    nwdaf_ranked = sorted(nwdaf.values(), key=lambda x: x["score"], reverse=True)[:6]
+    # NWDAF first: the synthesizer only reads the first 10 evidence blocks, and
+    # operational questions need the model output more than generic spec chunks.
+    ranked = nwdaf_ranked + local_ranked + web_ranked
     return {
         "evidence": ranked,
         "trace": [trace(
             "merge", evidence=len(ranked), local=len(local_ranked),
-            web=len(web_ranked), round=latest,
+            web=len(web_ranked), nwdaf=len(nwdaf_ranked), round=latest,
         )],
     }

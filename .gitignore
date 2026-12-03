@@ -7,7 +7,9 @@
 cache/
 Rel-19/
 logs/
+dist/
 *.zip
+*.tar.gz
 *.docx
 *.part
 

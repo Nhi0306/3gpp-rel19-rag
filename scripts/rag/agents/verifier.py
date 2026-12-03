@@ -24,7 +24,20 @@ Quy tắc:
 - issues: mô tả ngắn các vấn đề (tiếng Việt).
 - unsupported: số hiệu [n] bị trích dẫn nhưng không có trong nguồn hoặc không hỗ trợ nội dung.
 - Nguồn có thể là spec (Local) hoặc trang 3GPP Web; cả hai đều hợp lệ.
+- Nguồn NWDAF là dự đoán synthetic từ MCP, không phải quy định 3GPP và không phải số liệu live.
+  Trích dẫn NWDAF hợp lệ nếu câu trả lời dùng đúng summary/scenario của tool.
 """
+
+
+def _source_label(c: dict) -> str:
+    if c.get("source_type") == "web":
+        return f"[{c['rank']}] 3GPP Web — {c['title']} ({c.get('url', '')})"
+    if c.get("source_type") == "nwdaf":
+        return (
+            f"[{c['rank']}] NWDAF MCP — {c['title']} "
+            f"(scenario: {c.get('scenario', '')}, synthetic prediction)"
+        )
+    return f"[{c['rank']}] {c['spec']} v{c['version']} §{c['section']} — {c['title']}"
 
 
 def verifier(state: RAGState) -> dict:
@@ -43,11 +56,7 @@ def verifier(state: RAGState) -> dict:
     bogus = [c for c in claimed if c not in valid]
 
     source_list = "\n".join(
-        (
-            f"[{c['rank']}] 3GPP Web — {c['title']} ({c.get('url', '')})\n"
-            if c.get("source_type") == "web"
-            else f"[{c['rank']}] {c['spec']} v{c['version']} §{c['section']} — {c['title']}\n"
-        ) + f"    {c['snippet'][:220]}"
+        _source_label(c) + f"\n    {c['snippet'][:220]}"
         for c in citations
     )
     user = f"CÂU TRẢ LỜI:\n{answer}\n\nNGUỒN:\n{source_list}"

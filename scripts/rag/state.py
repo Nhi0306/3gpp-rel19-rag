@@ -21,6 +21,9 @@ class RAGState(TypedDict, total=False):
     web_queries: list[str]
     refine_hint: str
     iterations: int
+    nwdaf_calls: list[dict]
+    mcp_results: list[dict]
+    mcp_error: str
     candidates: Annotated[list[dict], operator.add]
     evidence: list[dict]
     sufficient: bool

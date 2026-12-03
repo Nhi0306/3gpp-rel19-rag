@@ -6,12 +6,13 @@ import queue
 import threading
 import time
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel, Field
@@ -19,7 +20,9 @@ from pydantic import BaseModel, Field
 from config import CFG
 from rag import db
 from rag.graph import graph
+from rag.mcp_client import client as mcp_client
 from rag.stream import token_sink
+from rel19.common import log
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -27,13 +30,85 @@ MAX_QUESTION_CHARS = int(CFG["RAG_MAX_QUESTION_CHARS"])
 RATE_PER_MIN = int(CFG["RAG_RATE_PER_MIN"])
 DAILY_LIMIT = int(CFG["RAG_DAILY_LIMIT"])
 
-app = FastAPI(title="3GPP Rel-19 RAG", version="1.0")
+
+def _csv_env(key: str) -> list[str]:
+    return [x.strip() for x in str(CFG.get(key) or "").split(",") if x.strip()]
+
+
+# MCP server is mounted under the same FastAPI app so it shares the Render
+# port and the NWDAF volume.  Import lazily enough to keep the RAG app usable
+# if the optional MCP package is missing.
+_MCP_SERVER = None
+_MCP_APP = None
+try:
+    from mcp.server.transport_security import TransportSecuritySettings
+    from nwdaf.mcp_server import mcp as _MCP_SERVER
+
+    _MCP_APP = _MCP_SERVER.streamable_http_app(
+        streamable_http_path="/",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=bool(CFG["NWDAF_MCP_DNS_REBINDING"]),
+            allowed_hosts=_csv_env("NWDAF_MCP_ALLOWED_HOSTS"),
+            allowed_origins=_csv_env("NWDAF_MCP_ALLOWED_ORIGINS"),
+        ),
+    )
+except Exception as _mcp_exc:  # noqa: BLE001
+    log.warning("MCP server disabled: %s", _mcp_exc)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Also supports `uvicorn rag.api:app` (not only rag_serve.py): the volume
+    # is populated before the first request, not on the first MCP call.
+    try:
+        from nwdaf.bootstrap import bootstrap
+        bootstrap()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("NWDAF bootstrap skipped: %s", exc)
+
+    # A mounted Starlette app's lifespan does not run; the host app must start
+    # the MCP session manager itself.
+    if _MCP_SERVER is None:
+        yield
+        return
+    async with _MCP_SERVER.session_manager.run():
+        yield
+
+
+class MCPAuthMiddleware:
+    """Optional bearer-token gate for the remote MCP endpoint."""
+
+    def __init__(self, app, token: str):
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope, receive, send):
+        if (
+            self.token
+            and scope.get("type") == "http"
+            and (scope.get("path") == "/mcp" or scope.get("path", "").startswith("/mcp/"))
+            and scope.get("method") != "OPTIONS"
+        ):
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1")
+                       for k, v in scope.get("headers", [])}
+            if headers.get("authorization") != f"Bearer {self.token}":
+                response = JSONResponse(
+                    {"detail": "MCP bearer token required"}, status_code=401,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app = FastAPI(title="3GPP Rel-19 RAG", version="1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Mcp-Session-Id"],
 )
+app.add_middleware(MCPAuthMiddleware, token=str(CFG["NWDAF_MCP_TOKEN"] or ""))
 
 db.init_db()
 
@@ -106,6 +181,7 @@ NODE_LABELS = {
     "supervisor": "Phân tích câu hỏi",
     "retrieve": "Tìm tài liệu (dense + BM25)",
     "web": "Tìm trang 3GPP",
+    "mcp": "Gọi NWDAF MCP",
     "merge": "Gộp kết quả",
     "grader": "Chấm độ liên quan",
     "synthesizer": "Viết câu trả lời",
@@ -138,6 +214,15 @@ def _hit_ref(hit: dict) -> dict:
         ref["url"] = p["url"]
     if p.get("retrieved_at"):
         ref["retrieved_at"] = p["retrieved_at"]
+    if source_type == "nwdaf":
+        ref.update({
+            "tool": p.get("tool", ""),
+            "scenario": p.get("scenario", ""),
+            "task": p.get("task", ""),
+            "summary": p.get("summary") or {},
+            "filters": p.get("filters") or {},
+            "row_count": p.get("row_count"),
+        })
     return ref
 
 
@@ -156,6 +241,15 @@ def _cite_ref(cite: dict) -> dict:
         ref["url"] = cite["url"]
     if cite.get("retrieved_at"):
         ref["retrieved_at"] = cite["retrieved_at"]
+    if cite.get("source_type") == "nwdaf":
+        ref.update({
+            "tool": cite.get("tool", ""),
+            "scenario": cite.get("scenario", ""),
+            "task": cite.get("task", ""),
+            "summary": cite.get("summary") or {},
+            "filters": cite.get("filters") or {},
+            "row_count": cite.get("row_count"),
+        })
     return ref
 
 
@@ -230,6 +324,7 @@ class StepHandler(BaseCallbackHandler):
                 "language": out.get("language", ""),
                 "section": out.get("section", ""),
                 "iterations": int(out.get("iterations") or 0),
+                "nwdaf_calls": out.get("nwdaf_calls") or [],
             }
             meta.update(_usage_meta(out))
             self.round = int(out.get("iterations") or self.round)
@@ -257,6 +352,25 @@ class StepHandler(BaseCallbackHandler):
                 "errors": tr.get("errors") or [],
                 "top": [_hit_ref(h) for h in hits[:3]],
             }
+        elif node == "mcp":
+            tr = (out.get("trace") or [{}])[-1]
+            hits = out.get("candidates") or []
+            meta = {
+                "calls": tr.get("calls", 0),
+                "evidence": tr.get("evidence", 0),
+                "errors": tr.get("errors", 0),
+                "error": out.get("mcp_error") or "",
+                "results": [
+                    {
+                        "tool": r.get("tool", ""),
+                        "ok": bool(r.get("ok")),
+                        "error": r.get("error", ""),
+                        "summary": r.get("summary") or {},
+                    }
+                    for r in (out.get("mcp_results") or [])
+                ],
+                "top": [_hit_ref(h) for h in hits[:5]],
+            }
         elif node == "merge":
             tr = (out.get("trace") or [{}])[-1]
             evidence = out.get("evidence") or []
@@ -265,6 +379,7 @@ class StepHandler(BaseCallbackHandler):
                 "evidence": len(evidence),
                 "local": tr.get("local", 0),
                 "web": tr.get("web", 0),
+                "nwdaf": tr.get("nwdaf", 0),
                 "round": int(tr.get("round") or 0),
                 "top": [_hit_ref(h) for h in evidence[:8]],
             }
@@ -329,6 +444,12 @@ def _result(state: dict, sid: str) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
+    nwdaf = {"ready": False, "error": "not loaded"}
+    try:
+        from nwdaf.inference import engine
+        nwdaf = engine().health()
+    except Exception as exc:  # noqa: BLE001
+        nwdaf = {"ready": False, "error": str(exc)[:300]}
     return {
         "ok": True,
         "collection": CFG["QDRANT_COLLECTION"],
@@ -338,7 +459,15 @@ def health() -> dict:
         "web_enabled": CFG["RAG_WEB_ENABLED"],
         "db": str(CFG["RAG_DB"]),
         "quota": _quota(),
+        "nwdaf": nwdaf,
+        "mcp": mcp_client().status(),
     }
+
+
+@app.get("/api/mcp/health")
+def mcp_health() -> dict:
+    """Actively probe the MCP endpoint (may take a few seconds)."""
+    return mcp_client().health(force=True)
 
 
 @app.get("/api/diag")
@@ -470,6 +599,9 @@ def chat_stream(body: ChatIn) -> StreamingResponse:
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
+
+if _MCP_APP is not None:
+    app.mount("/mcp", _MCP_APP)
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

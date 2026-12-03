@@ -27,6 +27,11 @@ def format_evidence(hits: list[dict], max_chars: int = 2200) -> str:
         source_type = h.get("source_type") or p.get("source_type") or "local"
         if source_type == "web":
             head = f"[{i}] 3GPP Web — {p.get('title', '')}\nURL: {p.get('url', '')}"
+        elif source_type == "nwdaf":
+            head = (
+                f"[{i}] NWDAF MCP — {p.get('title', '')} "
+                f"(scenario: {p.get('scenario', '')}, synthetic prediction)"
+            )
         else:
             head = (
                 f"[{i}] {p.get('spec', '')} v{p.get('version', '')} "

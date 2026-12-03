@@ -26,6 +26,9 @@ Quy tắc:
   Ưu tiên spec cho quy định kỹ thuật; dùng web cho tổng quan, tin tức, work plan.
   Với câu hỏi về tin tức, sự kiện, plenary, work plan, trang web 3GPP hoặc thông tin mới,
   ưu tiên giữ đoạn 3GPP Web nếu nó trả lời trực tiếp — không cần spec nếu web đã đủ.
+- Nguồn NWDAF là dự đoán của model trên dữ liệu synthetic, không phải quy định 3GPP.
+  Giữ nguồn NWDAF khi câu hỏi hỏi về KPI, anomaly, SLA, PRB forecast, root cause,
+  cell/slice hoặc scenario vận hành. Không dùng NWDAF để thay thế câu trả lời quy định.
 """
 
 
@@ -47,6 +50,11 @@ def grader(state: RAGState) -> dict:
         source_type = h.get("source_type") or p.get("source_type") or "local"
         if source_type == "web":
             label = f"3GPP Web — {p.get('title', '')} ({p.get('url', '')})"
+        elif source_type == "nwdaf":
+            label = (
+                f"NWDAF MCP — {p.get('title', '')} "
+                f"(scenario: {p.get('scenario', '')}, synthetic prediction)"
+            )
         else:
             label = f"{p.get('spec', '')} §{p.get('section', '')} — {p.get('title', '')}"
         listing.append(f"[{i}] {label}\n{text}")

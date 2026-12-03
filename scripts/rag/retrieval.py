@@ -202,7 +202,7 @@ def snippet(hit: dict, max_chars: int = 320) -> str:
 def citation_of(hit: dict, rank: int) -> dict:
     p = hit.get("payload") or {}
     source_type = hit.get("source_type") or p.get("source_type") or "local"
-    return {
+    cite = {
         "rank": rank,
         "chunk_id": p.get("id", hit["id"]),
         "spec": p.get("spec", ""),
@@ -217,6 +217,16 @@ def citation_of(hit: dict, rank: int) -> dict:
         "url": p.get("url", ""),
         "retrieved_at": p.get("retrieved_at", ""),
     }
+    if source_type == "nwdaf":
+        cite.update({
+            "tool": p.get("tool", ""),
+            "scenario": p.get("scenario", ""),
+            "task": p.get("task", ""),
+            "summary": p.get("summary") or {},
+            "filters": p.get("filters") or {},
+            "row_count": p.get("row_count"),
+        })
+    return cite
 
 
 def close() -> None:
