@@ -366,3 +366,58 @@ SHA256 để kiểm tra nhanh.
   sách riêng (`SYNTH_MAX_TOKENS`) và fallback sang `gpt-4o-mini` khi nội dung rỗng.
 - Nếu sparse index chưa sẵn sàng, retrieval tự fallback về dense-only.
 - Corpus chỉ gồm Rel-19; câu hỏi về release khác sẽ được trả lời là thiếu dữ liệu.
+
+### 9.5. Huấn luyện baseline model
+
+Các model baseline dùng `scikit-learn` (`HistGradientBoosting`) trên feature 5 phút
+được tạo từ KPI cell-slice, KPI NF và label ground-truth. Cache feature và model
+nằm trong `Rel-19/nwdaf-sim/`, đã được gitignore.
+
+```powershell
+# 1. Build feature cache cho 7 run (chỉ cần chạy 1 lần)
+python scripts\nwdaf_train.py --build-cache
+
+# 2. Train từng task; có thể chạy 4 process song song
+python scripts\nwdaf_train.py --task anomaly
+python scripts\nwdaf_train.py --task sla
+python scripts\nwdaf_train.py --task forecast
+python scripts\nwdaf_train.py --task rootcause
+
+# Smoke test nhanh
+python scripts\nwdaf_train.py --task all --quick
+```
+
+Bốn task:
+
+| Task | Train | Test | Output |
+|---|---|---|---|
+| `anomaly` | `normal_week` + `mixed_anomaly` + `busy_hour` | 4 run sự cố; `busy_hour` dùng đo false positive | xác suất bất thường cell-slice |
+| `sla` | tất cả run trừ `urllc_sla` | `urllc_sla` | xác suất vi phạm SLA ở bucket kế tiếp |
+| `forecast` | `normal_week` 80% đầu | 10% cuối | PRB trung bình bucket kế tiếp |
+| `rootcause` | anomaly rows của `mixed_anomaly` | anomaly rows của 4 run sự cố | loại sự cố |
+
+Mỗi task ghi vào `Rel-19/nwdaf-sim/models/<task>/`:
+
+- `model.joblib`, `model_meta.json` (feature list, threshold, split)
+- `metrics.json`, `report.md`
+- `predictions_test.parquet`
+
+Chạy inference trên một run:
+
+```powershell
+python scripts\nwdaf_predict.py --model Rel-19\nwdaf-sim\models\anomaly `
+  --scenario flash_crowd --out anomaly_flash.parquet
+
+python scripts\nwdaf_predict.py --model Rel-19\nwdaf-sim\models\sla `
+  --scenario urllc_sla --out sla_urllc.parquet
+
+python scripts\nwdaf_predict.py --model Rel-19\nwdaf-sim\models\forecast `
+  --scenario normal_week --out forecast_normal.parquet
+
+python scripts\nwdaf_predict.py --model Rel-19\nwdaf-sim\models\rootcause `
+  --scenario urllc_sla --only-anomaly --out rootcause_urllc.parquet
+```
+
+`--scenario` lấy từ `cache/meta.json` (các giá trị `normal_week`, `mixed_anomaly`,
+`busy_hour`, `flash_crowd`, `urllc_sla`, `nf_overload`, `handover_storm`).
+Với rootcause, dùng `--only-anomaly` để chỉ chấm các dòng ground-truth anomaly.
