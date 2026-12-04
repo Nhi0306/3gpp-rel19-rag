@@ -958,9 +958,11 @@ async function loadHealth() {
     const r = await fetch("/api/health");
     const h = await r.json();
     const q = h.quota || {};
-    $("#health").textContent = q.limit
+    const nw = h.nwdaf || {};
+    const nwLabel = !nw.enabled ? "tắt" : (nw.ready ? "sẵn sàng" : "chưa sẵn sàng");
+    $("#health").textContent = (q.limit
       ? `${h.synth_model} · ${Math.max(0, q.limit - q.used)}/${q.limit} câu còn lại`
-      : `${h.synth_model} · ${h.profile}`;
+      : `${h.synth_model} · ${h.profile}`) + ` · NWDAF ${nwLabel}`;
     $("#hint").textContent = `hybrid 70% vector · 30% BM25 · ${h.sparse_collection}`;
     if (q.max_chars) $("#q").maxLength = q.max_chars;
     return h;
