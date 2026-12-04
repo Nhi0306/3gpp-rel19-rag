@@ -26,10 +26,12 @@ def main() -> None:
     # config.py builds NWDAF_MCP_URL from PORT at import time, so set it before
     # importing config-dependent modules.
     os.environ.setdefault("PORT", str(args.port))
+    from config import CFG  # noqa: PLC0415
     from nwdaf.bootstrap import bootstrap  # noqa: PLC0415
     from rag.api import app  # noqa: PLC0415
 
-    bootstrap()
+    if CFG["NWDAF_MCP_ENABLED"]:
+        bootstrap()
     uvicorn.run(app, host=args.host, port=args.port)
 
 

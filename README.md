@@ -443,24 +443,26 @@ Tool trả summary + tối đa 20 dòng, không trả toàn bộ Parquet. Infere
 trong thread để không chặn event loop MCP. Client có timeout, cache tool catalog
 và giới hạn 3 call/câu.
 
-Cấu hình remote cho OpenCode/Claude/Cursor (Streamable HTTP):
+Cấu hình client ngoài (Streamable HTTP) cho demo local:
 
 ```json
 {
   "mcpServers": {
     "nwdaf-rel19": {
       "type": "http",
-      "url": "https://threegpp-rel19-rag.onrender.com/mcp/",
-      "headers": { "Authorization": "Bearer <NWDAF_MCP_TOKEN>" }
+      "url": "http://127.0.0.1:8000/mcp/"
     }
   }
 }
 ```
 
-Nếu dùng client chỉ hỗ trợ stdio, chạy cầu nối `mcp-remote` với cùng URL và
-header. Đặt `NWDAF_MCP_TOKEN` khi endpoint public; `NWDAF_MCP_ALLOWED_HOSTS` và
-`NWDAF_MCP_ALLOWED_ORIGINS` kiểm soát DNS-rebinding. Đặt
-`NWDAF_MCP_DNS_REBINDING=false` chỉ khi đã có token và chấp nhận mở host check.
+Nếu chạy bản Render trả phí có volume NWDAF, đổi URL thành
+`https://<service>.onrender.com/mcp/` và thêm header
+`Authorization: Bearer <NWDAF_MCP_TOKEN>`. Nếu dùng client chỉ hỗ trợ stdio,
+chạy cầu nối `mcp-remote` với cùng URL và header. Đặt `NWDAF_MCP_TOKEN` khi
+endpoint public; `NWDAF_MCP_ALLOWED_HOSTS` và `NWDAF_MCP_ALLOWED_ORIGINS` kiểm
+soát DNS-rebinding. Đặt `NWDAF_MCP_DNS_REBINDING=false` chỉ khi đã có token và
+chấp nhận mở host check.
 
 ---
 
@@ -484,13 +486,109 @@ header. Đặt `NWDAF_MCP_TOKEN` khi endpoint public; `NWDAF_MCP_ALLOWED_HOSTS` 
 
 ---
 
-## 12. Triển khai Render + volume NWDAF
+## 12. Triển khai
 
-`render.yaml` dùng plan **Standard** (2 GB RAM) và persistent disk 5 GB mount tại
-`/app/Rel-19/nwdaf-sim`. Render free không hỗ trợ persistent disk; plan Starter
-512 MB có thể OOM khi load cache 30 ngày.
+Repo có hai chế độ chạy độc lập:
 
-### 12.1. Đóng gói seed (cache + models)
+| Chế độ | Nơi chạy | Có NWDAF? | Chi phí |
+|---|---|---|---|
+| RAG chat | Render free | Không | $0 |
+| Demo đầy đủ | Máy local | Có (7 scenario, 4 model, MCP) | $0 |
+
+`render.yaml` cố ý để **free plan, không volume, `NWDAF_MCP_ENABLED=false`**:
+Render free chỉ có 512 MB RAM, không gắn được persistent disk, và instance
+ngủ sau ~15 phút không có request. Như vậy đủ cho chatbot RAG (Qdrant nằm ngoài)
+nhưng không đủ cho pandas/scikit-learn load cache NWDAF.
+
+### 12.1. Render free - chỉ RAG chat
+
+1. Tạo Blueprint từ repo (hoặc sync `render.yaml` cho service đang có).
+2. Điền các biến `sync: false` trong dashboard: `QDRANT_URL`, `QDRANT_API_KEY`,
+   `OPENROUTER_API_KEY`.
+3. Deploy, rồi kiểm tra:
+
+```powershell
+curl https://<service>.onrender.com/api/health
+```
+
+Kỳ vọng: `nwdaf.enabled=false`, `nwdaf.ready=false`, `mcp.enabled=false`.
+Khi tắt MCP, server không mount `/mcp` (trả 404) và bỏ qua bước tải seed, nên
+không tốn RAM/disk cho NWDAF. Chat vẫn trả lời câu hỏi spec/3GPP Web bình thường;
+câu hỏi cần NWDAF sẽ không có kết quả MCP.
+
+Lần đầu sau khi ngủ, request có thể chậm 30-60 giây do cold start.
+
+### 12.2. Local - demo đầy đủ NWDAF + MCP
+
+Điều kiện: Python 3.12, đã `pip install -r requirements.txt`, và
+`Rel-19\nwdaf-sim` có `cache\meta.json` cùng 4 thư mục model (sinh theo mục 9.5,
+hoặc giải nén seed ở mục 12.3).
+
+```powershell
+# 1. Chạy web + RAG + MCP trên cùng một port
+python scripts\rag_serve.py --port 8000
+
+# 2. Mở giao diện
+start http://127.0.0.1:8000
+```
+
+Mặc định `NWDAF_MCP_ENABLED=true`. Nếu `.env` đang đặt `false` (ví dụ copy từ
+cấu hình Render free), đổi lại `true` trước khi chạy local.
+
+Kiểm tra readiness (2 terminal khác):
+
+```powershell
+curl http://127.0.0.1:8000/api/health       # nwdaf.ready=true, mcp.enabled=true
+curl http://127.0.0.1:8000/api/mcp/health   # ok=true, tools=7
+```
+
+Câu hỏi mẫu để thấy MCP được gọi:
+
+| Câu hỏi | Tool dự kiến |
+|---|---|
+| `Cell C018 có bất thường gì trong tuần qua?` | `nwdaf_anomaly_alerts` (`mixed_anomaly`) |
+| `Slice URLLC có nguy cơ vi phạm SLA không?` | `nwdaf_sla_risks` (`urllc_sla`) |
+| `Dự báo PRB cho cell C001 5 phút tới` | `nwdaf_forecast_prb` (`normal_week`) |
+| `Nguyên nhân gốc của các anomaly là gì?` | `nwdaf_root_cause` (`mixed_anomaly`) |
+
+UI hiển thị từng bước agent, badge **NWDAF MCP** và citation dạng
+`NWDAF · <tool> · <scenario>`.
+
+Client ngoài (OpenCode/Claude/Cursor) trỏ thẳng vào máy local:
+
+```json
+{
+  "mcpServers": {
+    "nwdaf-rel19": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp/"
+    }
+  }
+}
+```
+
+Loopback không cần token. Nếu bind `--host 0.0.0.0` để máy khác truy cập, đặt
+`NWDAF_MCP_TOKEN` và gửi header `Authorization: Bearer <token>`.
+
+### 12.3. Tùy chọn: Render trả phí + volume NWDAF
+
+Chỉ dùng khi cần endpoint MCP public. Chi phí hiện tại: Standard 1 CPU/2 GB
+**$25/tháng** + disk 5 GB **$1.25/tháng** (~$26.25/tháng, tính theo giây).
+
+Sửa `render.yaml`:
+
+```yaml
+plan: standard
+disk:
+  name: nwdaf-data
+  mountPath: /app/Rel-19/nwdaf-sim
+  sizeGB: 5
+```
+
+và đặt `NWDAF_MCP_ENABLED=true` cùng các biến seed bên dưới. `NWDAF_SIM_DIR`
+giữ `/app/Rel-19/nwdaf-sim`.
+
+#### Đóng gói seed (cache + models)
 
 `Rel-19/` bị gitignore, nên không commit Parquet/model. Tạo archive nhỏ chỉ gồm
 `cache/` và `models/`:
@@ -516,7 +614,7 @@ nếu volume đã có `cache/meta.json` và đủ 4 model thì bỏ qua; nếu c
 giải nén seed vào volume. Có thể dùng `NWDAF_SEED_PATH` thay URL khi mount file
 local. `NWDAF_BOOTSTRAP_FORCE=true` buộc ghi đè.
 
-### 12.2. Endpoint cho client ngoài
+#### Endpoint cho client ngoài
 
 - Nội bộ RAG gọi `http://127.0.0.1:${PORT}/mcp/` (mặc định).
 - OpenCode/Claude/Cursor dùng `https://<service>.onrender.com/mcp/` kèm header

@@ -2,17 +2,14 @@ services:
   - type: web
     name: threegpp-rel19-rag
     runtime: docker
-    # Persistent disk + pandas/scikit-learn inference need more than the free
-    # plan. Standard gives 2 GB RAM for 30-day scenarios.
-    plan: standard
+    # Free plan: RAG chat only. NWDAF needs a persistent disk (cache + models)
+    # and 2 GB RAM, which are not available on the free instance. Run the full
+    # NWDAF demo locally; see README section 12.2.
+    plan: free
     region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeployTrigger: commit
-    disk:
-      name: nwdaf-data
-      mountPath: /app/Rel-19/nwdaf-sim
-      sizeGB: 5
     envVars:
       - key: RAG_PROFILE
         value: cheap
@@ -34,28 +31,9 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
-      # NWDAF MCP: internal self-call on the Render port; external clients use
-      # https://<service>.onrender.com/mcp/ with the generated bearer token.
-      - key: NWDAF_SIM_DIR
-        value: /app/Rel-19/nwdaf-sim
+      # No NWDAF volume on the free plan: keep the MCP client and server off so
+      # the supervisor never plans calls that cannot be served.
       - key: NWDAF_MCP_ENABLED
-        value: "true"
-      - key: NWDAF_MCP_TOKEN
-        generateValue: true
-      - key: NWDAF_MCP_ALLOWED_HOSTS
-        value: threegpp-rel19-rag.onrender.com,localhost,127.0.0.1,localhost:*,127.0.0.1:*
-      - key: NWDAF_MCP_ALLOWED_ORIGINS
-        value: https://threegpp-rel19-rag.onrender.com
-      - key: NWDAF_MCP_MAX_CALLS
-        value: "3"
-      - key: NWDAF_MCP_MAX_ROWS
-        value: "20"
-      - key: NWDAF_CACHE_MAX_FRAMES
-        value: "1"
-      # Public GitHub Release asset (cache + models only, no raw runs).
-      - key: NWDAF_SEED_URL
-        value: https://github.com/Nhi0306/3gpp-rel19-rag/releases/download/nwdaf-seed-v1/nwdaf-seed.tar.gz
-      - key: NWDAF_SEED_SHA256
-        value: 04df58e974f659f89e389e617e0212e5772b9511052fa96fc6e46e7f7b926b10
+        value: "false"
       - key: NWDAF_BOOTSTRAP_REQUIRED
         value: "false"

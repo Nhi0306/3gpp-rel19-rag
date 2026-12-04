@@ -40,31 +40,33 @@ def _csv_env(key: str) -> list[str]:
 # if the optional MCP package is missing.
 _MCP_SERVER = None
 _MCP_APP = None
-try:
-    from mcp.server.transport_security import TransportSecuritySettings
-    from nwdaf.mcp_server import mcp as _MCP_SERVER
+if CFG["NWDAF_MCP_ENABLED"]:
+    try:
+        from mcp.server.transport_security import TransportSecuritySettings
+        from nwdaf.mcp_server import mcp as _MCP_SERVER
 
-    _MCP_APP = _MCP_SERVER.streamable_http_app(
-        streamable_http_path="/",
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=bool(CFG["NWDAF_MCP_DNS_REBINDING"]),
-            allowed_hosts=_csv_env("NWDAF_MCP_ALLOWED_HOSTS"),
-            allowed_origins=_csv_env("NWDAF_MCP_ALLOWED_ORIGINS"),
-        ),
-    )
-except Exception as _mcp_exc:  # noqa: BLE001
-    log.warning("MCP server disabled: %s", _mcp_exc)
+        _MCP_APP = _MCP_SERVER.streamable_http_app(
+            streamable_http_path="/",
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=bool(CFG["NWDAF_MCP_DNS_REBINDING"]),
+                allowed_hosts=_csv_env("NWDAF_MCP_ALLOWED_HOSTS"),
+                allowed_origins=_csv_env("NWDAF_MCP_ALLOWED_ORIGINS"),
+            ),
+        )
+    except Exception as _mcp_exc:  # noqa: BLE001
+        log.warning("MCP server disabled: %s", _mcp_exc)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Also supports `uvicorn rag.api:app` (not only rag_serve.py): the volume
     # is populated before the first request, not on the first MCP call.
-    try:
-        from nwdaf.bootstrap import bootstrap
-        bootstrap()
-    except Exception as exc:  # noqa: BLE001
-        log.warning("NWDAF bootstrap skipped: %s", exc)
+    if CFG["NWDAF_MCP_ENABLED"]:
+        try:
+            from nwdaf.bootstrap import bootstrap
+            bootstrap()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("NWDAF bootstrap skipped: %s", exc)
 
     # A mounted Starlette app's lifespan does not run; the host app must start
     # the MCP session manager itself.
@@ -444,12 +446,14 @@ def _result(state: dict, sid: str) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    nwdaf = {"ready": False, "error": "not loaded"}
-    try:
-        from nwdaf.inference import engine
-        nwdaf = engine().health()
-    except Exception as exc:  # noqa: BLE001
-        nwdaf = {"ready": False, "error": str(exc)[:300]}
+    enabled = bool(CFG["NWDAF_MCP_ENABLED"])
+    nwdaf = {"enabled": enabled, "ready": False, "error": "disabled"}
+    if enabled:
+        try:
+            from nwdaf.inference import engine
+            nwdaf = {"enabled": True, **engine().health()}
+        except Exception as exc:  # noqa: BLE001
+            nwdaf = {"enabled": True, "ready": False, "error": str(exc)[:300]}
     return {
         "ok": True,
         "collection": CFG["QDRANT_COLLECTION"],
